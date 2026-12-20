@@ -1,0 +1,10 @@
+{
+  "name": "injection-preflight",
+  "version": "0.1.0",
+  "description": "Checks a repository for indirect prompt injection before you give an agent access to it.",
+  "author": {
+    "name": "João Veloso"
+  },
+  "license": "MIT",
+  "keywords": ["security", "prompt-injection", "indirect-prompt-injection", "claude-code", "audit"]
+}

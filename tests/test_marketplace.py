@@ -1,9 +1,13 @@
 import json
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / ".claude-plugin" / "marketplace.json"
+sys.path.insert(0, str(ROOT / "scripts"))
+from sync_shared import sync  # noqa: E402
+
 m = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else {}
 
 
@@ -23,6 +27,13 @@ class MarketplaceTest(unittest.TestCase):
             if isinstance(p["source"], str):
                 self.assertTrue(p["source"].startswith("./") and ".." not in p["source"])
                 self.assertTrue((ROOT / p["source"]).is_dir())
+
+    def test_vendored_in_sync(self):
+        self.assertEqual(sync(ROOT, check=True), [])
+
+    def test_preflight_entry(self):
+        e = {p["name"]: p for p in m["plugins"]}["injection-preflight"]
+        self.assertEqual(e["source"], "./plugins/injection-preflight")
 
 
 if __name__ == "__main__":

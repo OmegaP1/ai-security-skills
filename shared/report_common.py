@@ -1,0 +1,29 @@
+"""Markdown report helpers. Standard library only, import-safe."""
+import re
+
+
+def md_cell(s: str, limit: int = 120) -> str:
+    s = re.sub(r"\s*[\r\n]+\s*", " ", str(s)).replace("|", "\\|")
+    if len(s) > limit:
+        s = s[:limit] + "..."
+    longest = max((len(r) for r in re.findall(r"`+", s)), default=0)
+    fence = "`" * (longest + 1)
+    pad = " " if s.startswith("`") or s.endswith("`") else ""
+    return fence + pad + s + pad + fence
+
+
+def table(headers: list[str], rows: list[list[str]]) -> str:
+    lines = ["| " + " | ".join(headers) + " |",
+             "| " + " | ".join("---" for _ in headers) + " |"]
+    for r in rows:
+        lines.append("| " + " | ".join(str(c) for c in r) + " |")
+    return "\n".join(lines)
+
+
+def not_checked_section(items: list[dict]) -> str:
+    out = ["## What was not checked", ""]
+    if not items:
+        out.append("- Nothing was skipped.")
+    for it in items:
+        out.append("- %s: %s" % (it.get("path", ""), it.get("reason", "")))
+    return "\n".join(out) + "\n"

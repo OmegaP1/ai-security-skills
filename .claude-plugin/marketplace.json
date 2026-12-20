@@ -13,6 +13,11 @@
         "sha": "93b86abfeeb4af036a0cf4f7a2c1fe4a489eed8c"
       },
       "description": "MCP-38 repository security audit: one orchestrator skill, three read-only analyst subagents, deterministic scanner scripts, and an honest unassessed-surface report."
+    },
+    {
+      "name": "injection-preflight",
+      "source": "./plugins/injection-preflight",
+      "description": "Checks a repository for indirect prompt injection before you give an agent access to it."
     }
   ]
 }
