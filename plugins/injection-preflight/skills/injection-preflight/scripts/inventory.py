@@ -219,7 +219,7 @@ def build_inventory(root):
             else:
                 not_checked.append({"path": rel, "reason": "over 1 MB"})
             continue
-        if b"\0" in head:
+        if b"\0" in head and not head.startswith((b"\xff\xfe", b"\xfe\xff")):
             if dep_root:
                 dep_other[dep_root] = dep_other.get(dep_root, 0) + 1
             else:

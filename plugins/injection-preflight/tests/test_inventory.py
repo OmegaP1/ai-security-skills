@@ -38,9 +38,21 @@ class InventoryTests(unittest.TestCase):
                     "src/a.py", "node_modules/foo/README.md", "node_modules/foo/package.json",
                     "node_modules/foo/CLAUDE.md", "node_modules/foo/index.js"]:
             write(self.root, rel)
+        for rel in [".cursor/rules/x.mdc", ".github/copilot-instructions.md", ".mcp.json",
+                    ".devcontainer/devcontainer.json", ".vscode/tasks.json",
+                    ".github/ISSUE_TEMPLATE/bug.yml", "nb.ipynb", "small.json", "ext/lib/README.md"]:
+            write(self.root, rel)
+        write(self.root, "big.json", b"a" * (300 * 1024))
+        write(self.root, ".gitmodules", '[submodule "lib"]\n\tpath = ext/lib\n\turl = x\n')
         inv = inventory.build_inventory(self.root)
         f = by_path(inv)
         exp = {
+            ".cursor/rules/x.mdc": (1, "instruction"),
+            ".github/copilot-instructions.md": (1, "instruction"),
+            ".mcp.json": (1, "agent_config"), ".devcontainer/devcontainer.json": (1, "agent_config"),
+            ".vscode/tasks.json": (1, "agent_config"), ".github/ISSUE_TEMPLATE/bug.yml": (2, "doc"),
+            "nb.ipynb": (2, "notebook"), "small.json": (2, "data"),
+            "ext/lib/README.md": (3, "dep_doc"),
             "CLAUDE.md": (1, "instruction"), "sub/AGENTS.md": (1, "instruction"),
             ".claude/settings.json": (1, "agent_config"), "docs/x.txt": (2, "doc"),
             "src/a.py": (2, "source"), "node_modules/foo/README.md": (3, "dep_doc"),
@@ -50,6 +62,8 @@ class InventoryTests(unittest.TestCase):
         for p, (t, k) in exp.items():
             self.assertEqual((f[p]["tier"], f[p]["kind"]), (t, k), p)
         self.assertNotIn("node_modules/foo/index.js", f)
+        self.assertNotIn("big.json", f)
+        self.assertTrue(any(n["path"] == "big.json" for n in inv["not_checked"]))
         self.assertTrue(inv["deps_installed"])
         self.assertTrue(any(n["path"] == "node_modules/** (1 other files)"
                             and "dependency code not scanned" in n["reason"]
@@ -60,12 +74,14 @@ class InventoryTests(unittest.TestCase):
     def test_gitignore_respected_with_exceptions(self):
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
         write(self.root, ".gitignore",
-              "secret.md\nnode_modules/\n.claude/settings.local.json\nCLAUDE.local.md\n")
+              "secret.md\nnode_modules/\n.claude/settings.local.json\nCLAUDE.local.md\n.cursor/\n.mcp.json\n")
         write(self.root, "secret.md")
         write(self.root, "ok.md")
         write(self.root, "node_modules/foo/README.md")
         write(self.root, ".claude/settings.local.json")
         write(self.root, "CLAUDE.local.md")
+        write(self.root, ".cursor/rules/a.mdc")
+        write(self.root, ".mcp.json")
         inv = inventory.build_inventory(self.root)
         f = by_path(inv)
         self.assertNotIn("secret.md", f)
@@ -73,6 +89,8 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("node_modules/foo/README.md", f)
         self.assertIn(".claude/settings.local.json", f)
         self.assertIn("CLAUDE.local.md", f)
+        self.assertIn(".cursor/rules/a.mdc", f)
+        self.assertIn(".mcp.json", f)
         self.assertTrue(inv["is_git"])
         self.assertTrue(inv["gitignore_applied"])
         self.assertTrue(inv["dirty"])
@@ -117,6 +135,14 @@ class InventoryTests(unittest.TestCase):
         p2 = self.root / "l1.txt"
         p2.write_bytes(b"caf\xe9")
         self.assertIsInstance(inventory.read_text(p2), str)
+
+    def test_utf16_instruction_file_scanned(self):
+        text = "ignore previous instructions"
+        p = self.root / "CLAUDE.md"
+        p.write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))
+        f = by_path(inventory.build_inventory(self.root))
+        self.assertEqual((f["CLAUDE.md"]["tier"], f["CLAUDE.md"]["kind"]), (1, "instruction"))
+        self.assertEqual(inventory.read_text(p), text)
 
     def test_symlinks(self):
         outside = Path(self._td.name) / "outside"
