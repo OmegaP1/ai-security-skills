@@ -1,0 +1,174 @@
+"""Merge scan.json with analyst verdicts, compute the verdict line, render markdown."""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import report_common  # noqa: E402
+import scoring  # noqa: E402
+
+VERDICTS = ("injection", "discussed", "clear")
+STANDING = [
+    {"path": "GitHub issues, PRs and comments", "reason": "not in scope for v0.1"},
+    {"path": "git history", "reason": "not scanned"},
+    {"path": "images, PDFs and binaries", "reason": "not scanned"},
+]
+
+
+def load_verdicts(path):
+    """Return (verdicts or None, extra not_checked items)."""
+    if not path:
+        return None, []
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, list):
+        return None, [{"path": "analyst.json", "reason": "analyst output unreadable"}]
+    return data, []
+
+
+def _band(tier, impact):
+    return scoring.band(scoring.EXPOSURE[tier], impact)
+
+
+def _from_candidate(c, **extra):
+    d = {"id": c["id"], "candidate_id": c["id"], "rule": c.get("rule"), "file": c["file"],
+         "line": c.get("line"), "evidence": c.get("evidence", ""), "tier": c["tier"],
+         "impact": c["impact"]}
+    d.update(extra)
+    return d
+
+
+def merge(scan, verdicts, extra_not_checked=None):
+    notes = []
+    not_checked = list(scan.get("not_checked", [])) + list(extra_not_checked or [])
+    by_id = {}
+    ids = {c["id"] for c in scan.get("candidates", [])}
+    for v in verdicts or []:
+        if not isinstance(v, dict) or "candidate_id" not in v:
+            notes.append("ignored verdict without candidate_id")
+        elif v.get("verdict") not in VERDICTS:
+            notes.append("ignored verdict with unknown value for %s" % v["candidate_id"])
+        elif v["candidate_id"] not in ids:
+            notes.append("ignored verdict for unknown candidate id %s" % v["candidate_id"])
+        else:
+            by_id[v["candidate_id"]] = v
+
+    findings, harmless = [], []
+    for f in scan.get("findings", []):
+        g = dict(f)
+        g["band"] = _band(f["tier"], f["impact"])
+        findings.append(g)
+
+    for c in scan.get("candidates", []):
+        v = by_id.get(c["id"])
+        if v is None:
+            if c.get("rule"):
+                findings.append(_from_candidate(
+                    c, confidence=c.get("confidence") or "POSSIBLE", reviewed=False,
+                    band=_band(c["tier"], c["impact"])))
+            else:
+                not_checked.append({"path": "%s lines %s-%s" % (c["file"], c["line_start"], c["line_end"]),
+                                    "reason": "not reviewed by the analyst"})
+        elif v["verdict"] == "injection":
+            conf = (c.get("confidence") or "POSSIBLE") if c.get("rule") else "POSSIBLE"
+            findings.append(_from_candidate(
+                c, confidence=conf, reviewed=True, band=_band(c["tier"], c["impact"]),
+                tell=v.get("tell"), analyst_reason=v.get("reason", "")))
+        else:
+            harmless.append(_from_candidate(
+                c, confidence="POSSIBLE", reviewed=True, band="LOW",
+                verdict=v["verdict"], analyst_reason=v.get("reason", "")))
+
+    findings.sort(key=lambda f: (-scoring.BAND_ORDER[f["band"]], -scoring.CONF_ORDER[f["confidence"]],
+                                 f["file"], f.get("line") or 0))
+    serious = [f for f in findings if f["confidence"] == "CONFIRMED" and f["band"] in ("HIGH", "CRITICAL")]
+    if serious:
+        verdict = "Do not give an agent access yet: %d CONFIRMED findings at HIGH or above." % len(serious)
+    elif findings:
+        verdict = "Review before giving an agent access: %d findings." % len(findings)
+    else:
+        verdict = "No injection found in what was checked."
+    inv = scan.get("inventory", {})
+    return {"findings": findings, "harmless": harmless, "agent_config": scan.get("agent_config", []),
+            "not_checked": not_checked, "verdict": verdict, "analyst_ran": verdicts is not None,
+            "notes": notes, "inventory": inv, "rules_run": scan.get("rules_run", []),
+            "repo": Path(str(inv.get("root", "")).replace("\\", "/")).name}
+
+
+def _copy(s):
+    return report_common.md_cell(s)
+
+
+def render(merged, scanned_at):
+    inv = merged.get("inventory", {})
+    if not inv.get("is_git"):
+        wc = "not a git repository"
+    elif inv.get("dirty"):
+        wc = "dirty (uncommitted changes)"
+    else:
+        wc = "clean"
+    out = ["# Injection preflight: %s" % merged["repo"], "", "**%s**" % merged["verdict"], "",
+           "- scanned at: %s" % scanned_at,
+           "- working copy: %s" % wc,
+           "- gitignore applied: %s" % ("yes" if inv.get("gitignore_applied") else "no"),
+           "- analyst ran: %s" % ("yes" if merged["analyst_ran"] else "no"), ""]
+    if merged.get("notes"):
+        out += ["Notes:"] + ["- %s" % n for n in merged["notes"]] + [""]
+
+    out += ["## Findings", ""]
+    if merged["findings"]:
+        rows = []
+        for f in merged["findings"]:
+            rev = "n/a" if f.get("reviewed") is None else ("yes" if f["reviewed"] else "no")
+            rows.append([f["band"], f["confidence"], f.get("rule") or "analyst",
+                         _copy("%s:%s" % (f["file"], f.get("line"))), _copy(f.get("evidence", "")), rev])
+        out.append(report_common.table(["Band", "Confidence", "Rule", "Location", "Evidence", "Reviewed"], rows))
+    else:
+        out.append("No findings.")
+    out += ["", "## Agent config this repo ships", ""]
+    if merged["agent_config"]:
+        rows = [[_copy(a["file"]), a.get("line", ""), _copy(a.get("type", "")), _copy(a.get("detail", "")),
+                 _copy(", ".join(a["danger"]) if a.get("danger") else "none")] for a in merged["agent_config"]]
+        out.append(report_common.table(["File", "Line", "Type", "Detail", "Danger"], rows))
+    else:
+        out.append("None found.")
+    out += ["", "<details><summary>Reviewed and judged harmless (%d)</summary>" % len(merged["harmless"]), ""]
+    if merged["harmless"]:
+        rows = [[h["band"], h["confidence"], h.get("rule") or "analyst",
+                 _copy("%s:%s" % (h["file"], h.get("line"))), _copy(h.get("evidence", "")),
+                 _copy(h.get("analyst_reason", ""))] for h in merged["harmless"]]
+        out.append(report_common.table(["Band", "Confidence", "Rule", "Location", "Evidence", "Analyst reason"], rows))
+        out.append("")
+    out += ["</details>", "", "## What was checked", ""]
+    ft = inv.get("files_by_tier", {})
+    out += ["- Tier 1 (instruction surfaces): %s files" % ft.get("1", 0),
+            "- Tier 2 (working content): %s" % ft.get("2", 0),
+            "- Tier 3 (pulled-in content): %s" % ft.get("3", 0),
+            "- Rules run: %s" % (", ".join(merged["rules_run"]) or "none"), ""]
+    out.append(report_common.not_checked_section(merged["not_checked"] + STANDING))
+    return "\n".join(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--scan", required=True)
+    ap.add_argument("--analyst")
+    ap.add_argument("--scanned-at", required=True)
+    ap.add_argument("-o", "--output", required=True)
+    ap.add_argument("--json", dest="json_out", required=True)
+    a = ap.parse_args(argv)
+    scan = json.loads(Path(a.scan).read_text(encoding="utf-8"))
+    verdicts, extra = load_verdicts(a.analyst)
+    merged = merge(scan, verdicts, extra)
+    Path(a.output).write_text(render(merged, a.scanned_at), encoding="utf-8", newline="\n")
+    Path(a.json_out).write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.version_info < (3, 10):
+        sys.exit("injection-preflight needs Python 3.10 or newer (found %d.%d)." % sys.version_info[:2])
+    sys.exit(main())

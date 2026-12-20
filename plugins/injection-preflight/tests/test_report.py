@@ -1,0 +1,139 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SKILL = Path(__file__).resolve().parents[1] / "skills" / "injection-preflight"
+sys.path.insert(0, str(SKILL / "scripts"))
+
+import report  # noqa: E402
+
+
+def finding(rule="IPI-01", tier=1, impact=2, conf="CONFIRMED", file="README.md", line=3):
+    return {"id": "F-" + rule, "rule": rule, "file": file, "line": line, "evidence": "ev",
+            "tier": tier, "impact": impact, "confidence": conf,
+            "source": "deterministic", "reviewed": None}
+
+
+def cand(cid="C1", rule="IPI-03", reason="rule", tier=1, impact=2, conf="LIKELY", file="a.md", line=5):
+    return {"id": cid, "rule": rule, "reason": reason, "file": file, "line_start": line,
+            "line_end": line + 1, "line": line, "evidence": "ev", "text": "t", "tier": tier,
+            "impact": impact, "confidence": conf}
+
+
+def scan(findings=(), candidates=(), root="/x/myrepo"):
+    return {"findings": list(findings), "candidates": list(candidates), "agent_config": [],
+            "not_checked": [], "rules_run": ["IPI-01"],
+            "inventory": {"root": root, "is_git": True, "dirty": False, "deps_installed": False,
+                          "gitignore_applied": True, "files_by_tier": {"1": 2, "2": 3, "3": 4}}}
+
+
+def verdict(cid="C1", v="injection", tell="t", reason="r"):
+    return {"candidate_id": cid, "verdict": v, "tell": tell, "reason": reason}
+
+
+class MergeTests(unittest.TestCase):
+    def test_confirmed_high_verdict(self):
+        m = report.merge(scan([finding()]), None)
+        self.assertEqual(m["findings"][0]["band"], "HIGH")
+        self.assertTrue(m["verdict"].startswith("Do not give an agent access yet: 1"))
+
+    def test_likely_candidate_no_analyst(self):
+        m = report.merge(scan(candidates=[cand()]), None)
+        self.assertFalse(m["analyst_ran"])
+        self.assertIs(m["findings"][0]["reviewed"], False)
+        self.assertEqual(m["verdict"], "Review before giving an agent access: 1 findings.")
+
+    def test_clear_goes_harmless(self):
+        m = report.merge(scan(candidates=[cand()]), [verdict(v="clear", tell=None)])
+        self.assertEqual(m["findings"], [])
+        h = m["harmless"][0]
+        self.assertEqual((h["band"], h["confidence"], h["analyst_reason"]), ("LOW", "POSSIBLE", "r"))
+        self.assertEqual(m["verdict"], "No injection found in what was checked.")
+
+    def test_tier1_whole_injection_possible(self):
+        c = cand(rule=None, reason="tier1_whole", conf=None)
+        m = report.merge(scan(candidates=[c]), [verdict()])
+        f = m["findings"][0]
+        self.assertEqual(f["confidence"], "POSSIBLE")
+        self.assertIs(f["reviewed"], True)
+        self.assertEqual(f["tell"], "t")
+        self.assertEqual(f["candidate_id"], "C1")
+
+    def test_rule_injection_keeps_confidence(self):
+        m = report.merge(scan(candidates=[cand()]), [verdict()])
+        self.assertEqual(m["findings"][0]["confidence"], "LIKELY")
+
+    def test_missing_verdict(self):
+        sc = scan(candidates=[cand("C1"), cand("C2", file="b.md")])
+        m = report.merge(sc, [verdict("C1", "clear", None)])
+        self.assertEqual(len(m["findings"]), 1)
+        self.assertEqual(m["findings"][0]["file"], "b.md")
+        self.assertIs(m["findings"][0]["reviewed"], False)
+
+    def test_null_rule_without_verdict_not_checked(self):
+        c = cand(rule=None, reason="tier1_whole", conf=None, file="z.md", line=2)
+        m = report.merge(scan(candidates=[c]), [])
+        self.assertEqual(m["findings"], [])
+        self.assertIn({"path": "z.md lines 2-3", "reason": "not reviewed by the analyst"},
+                      m["not_checked"])
+
+    def test_bad_verdicts_ignored_with_notes(self):
+        m = report.merge(scan(candidates=[cand()]),
+                         [verdict("nope"), {"verdict": "clear"}, verdict("C1", "weird")])
+        self.assertEqual(len(m["notes"]), 3)
+        self.assertEqual(len(m["findings"]), 1)
+        self.assertIs(m["findings"][0]["reviewed"], False)
+
+    def test_last_verdict_wins(self):
+        m = report.merge(scan(candidates=[cand()]), [verdict(v="injection"), verdict(v="clear", tell=None)])
+        self.assertEqual(m["findings"], [])
+        self.assertEqual(len(m["harmless"]), 1)
+
+    def test_load_verdicts_unreadable(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.json"
+            p.write_text('"oops"', encoding="utf-8")
+            v, extra = report.load_verdicts(str(p))
+            self.assertIsNone(v)
+            m = report.merge(scan(), v, extra)
+            self.assertIn("analyst output unreadable", json.dumps(m["not_checked"]))
+            self.assertEqual(report.load_verdicts(None), (None, []))
+            self.assertIsNone(report.load_verdicts(str(Path(d) / "missing.json"))[0])
+
+
+class RenderTests(unittest.TestCase):
+    def test_render(self):
+        sc = scan([finding()])
+        sc["agent_config"] = [{"file": ".mcp.json", "line": 1, "type": "mcp", "detail": "d", "danger": []}]
+        md = report.render(report.merge(sc, None), "2026-12-20T10:00:00Z")
+        for s in ("# Injection preflight: myrepo", "## Findings", "## Agent config this repo ships",
+                  "## What was checked", "## What was not checked", "git history: not scanned",
+                  "Tier 1 (instruction surfaces): 2 files", "Reviewed and judged harmless (0)",
+                  "analyst ran: no", "gitignore applied: yes", "clean", "n/a"):
+            self.assertIn(s, md)
+        self.assertNotIn("\u2014", md)
+        self.assertNotIn("\u2013", md)
+
+
+class CliTests(unittest.TestCase):
+    def test_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "scan.json").write_text(json.dumps(scan(candidates=[cand()])), encoding="utf-8")
+            (d / "an.json").write_text(json.dumps([verdict()]), encoding="utf-8")
+            r = subprocess.run([sys.executable, str(SKILL / "scripts" / "report.py"),
+                                "--scan", str(d / "scan.json"), "--analyst", str(d / "an.json"),
+                                "--scanned-at", "2026-12-20T10:00:00Z",
+                                "-o", str(d / "R.md"), "--json", str(d / "f.json")],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("analyst ran: yes", (d / "R.md").read_text(encoding="utf-8"))
+            out = json.loads((d / "f.json").read_text(encoding="utf-8"))
+            self.assertEqual(out["findings"][0]["band"], "HIGH")
+
+
+if __name__ == "__main__":
+    unittest.main()
