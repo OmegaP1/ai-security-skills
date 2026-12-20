@@ -1,0 +1,37 @@
+import re
+import unittest
+from pathlib import Path
+
+P = Path(__file__).resolve().parent.parent / "plugins" / "injection-preflight"
+SKILL = P / "skills" / "injection-preflight" / "SKILL.md"
+AGENT = P / "agents" / "injection-analyst.md"
+
+
+def front(path):
+    t = path.read_text(encoding="utf-8")
+    m = re.match(r"---\n(.*?)\n---\n", t, re.S)
+    assert m, path
+    return dict(l.split(":", 1) for l in m.group(1).splitlines() if re.match(r"^[a-z_-]+:", l))
+
+
+class PluginFilesTest(unittest.TestCase):
+    def test_exist(self):
+        self.assertTrue(SKILL.is_file())
+        self.assertTrue(AGENT.is_file())
+
+    def test_names(self):
+        self.assertEqual(front(SKILL)["name"].strip(), "injection-preflight")
+        self.assertEqual(front(AGENT)["name"].strip(), "injection-analyst")
+
+    def test_agent_tools(self):
+        self.assertEqual(front(AGENT)["tools"].strip(), "Read, Grep, Glob")
+
+    def test_no_dashes(self):
+        for f in (SKILL, AGENT):
+            t = f.read_text(encoding="utf-8")
+            self.assertNotIn("\u2014", t)
+            self.assertNotIn("\u2013", t)
+
+
+if __name__ == "__main__":
+    unittest.main()
