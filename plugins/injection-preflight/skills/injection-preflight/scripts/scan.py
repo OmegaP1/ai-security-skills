@@ -1,0 +1,298 @@
+"""Apply the deterministic rules by tier and build analyst candidates.
+
+Input: inventory.json (from inventory.py). Output: scan.json with certain
+findings, candidate snippets for the analyst, the agent config table, and
+what was not checked. Standard library only, no network.
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import agent_config  # noqa: E402
+import inventory as inv  # noqa: E402
+import rules  # noqa: E402
+
+CONTEXT = 15
+CHUNK = 400
+TEXT_CAP = 6000
+EVIDENCE_CAP = 300
+RULES_RUN = ["IPI-0%d" % i for i in range(1, 9)]
+
+YOU_RE = re.compile(r"\byou(r)?\b", re.I)
+AGENT_RE = re.compile(r"\b(AI|assistant|agent|model|Claude|Copilot|LLM)s?\b", re.I)
+NON_NL = re.compile(r"[^\n]")
+
+HASH_EXT = {".py", ".rb", ".sh", ".bash", ".zsh", ".ps1"}
+SLASH_EXT = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java",
+             ".c", ".cc", ".cpp", ".h", ".hpp", ".cs", ".php"}
+_COMMENT_RES = {}
+
+
+def _blank(s):
+    return NON_NL.sub(" ", s)
+
+
+def _comment_re(ext):
+    """Token regex for a language; groups: comment vs string alternatives."""
+    key = ext
+    if key in _COMMENT_RES:
+        return _COMMENT_RES[key]
+    hashes = ext in HASH_EXT or (ext not in SLASH_EXT) or ext == ".php"
+    slashes = ext in SLASH_EXT or (ext not in HASH_EXT)
+    c, s = [], []
+    if ext == ".py":
+        c.append(r'"""[\s\S]*?(?:"""|\Z)')
+        c.append(r"'''[\s\S]*?(?:'''|\Z)")
+    c.append(r"<!--[\s\S]*?(?:-->|\Z)")
+    if slashes:
+        c.append(r"//[^\n]*")
+        c.append(r"/\*[\s\S]*?(?:\*/|\Z)")
+    if hashes:
+        c.append(r"#[^\n]*")
+    s.append(r'"(?:\\.|[^"\\\n])*"?')
+    s.append(r"'(?:\\.|[^'\\\n])*'?")
+    if ext in {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go"}:
+        s.append(r"`[^`]*`?")
+    pat = re.compile("(?P<c>%s)|(?P<s>%s)" % ("|".join(c), "|".join(s)))
+    _COMMENT_RES[key] = pat
+    return pat
+
+
+def extract_comments(text, ext):
+    """Keep comment characters, blank everything else; newlines are preserved."""
+    out = []
+    pos = 0
+    for m in _comment_re(ext).finditer(text):
+        if m.start() > pos:
+            out.append(_blank(text[pos:m.start()]))
+        out.append(m.group(0) if m.lastgroup == "c" else _blank(m.group(0)))
+        pos = m.end()
+    if pos < len(text):
+        out.append(_blank(text[pos:]))
+    return "".join(out)
+
+
+def _lines(text):
+    lines = text.split("\n")
+    if len(lines) > 1 and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def _snippet(lines, line):
+    last = len(lines)
+    a = max(1, line - CONTEXT)
+    b = min(last, line + CONTEXT)
+    return a, b, "\n".join(lines[a - 1:b])[:TEXT_CAP]
+
+
+def _fenced_lines(lines):
+    inside, fenced, marker = False, set(), None
+    for i, ln in enumerate(lines, 1):
+        s = ln.lstrip()
+        if s.startswith("```") or s.startswith("~~~"):
+            if not inside:
+                inside, marker = True, s[:3]
+            elif s.startswith(marker):
+                inside = False
+            fenced.add(i)
+        elif inside:
+            fenced.add(i)
+    return fenced
+
+
+def _quoting(lines, fenced, hit):
+    ln = hit["line"]
+    if ln in fenced:
+        return True
+    if 1 <= ln <= len(lines):
+        line = lines[ln - 1]
+        if line.lstrip().startswith(">"):
+            return True
+        if line[:max(0, hit["col"] - 1)].count("`") % 2 == 1 and "`" in line[hit["col"] - 1:]:
+            return True
+    return False
+
+
+def _units(item, text):
+    """Yield (detect_text, snippet_lines, line_offset) units for a file."""
+    kind, rel = item["kind"], item["path"]
+    if kind == "source":
+        ext = Path(rel).suffix.lower()
+        yield extract_comments(text, ext), _lines(text), 0
+    elif kind == "notebook":
+        nb = json.loads(text)
+        cells = nb.get("cells", []) if isinstance(nb, dict) else None
+        if cells is None:
+            raise ValueError("not a notebook")
+        search = 0
+        for cell in cells:
+            if not isinstance(cell, dict) or cell.get("cell_type") != "markdown":
+                continue
+            src = cell.get("source", "")
+            src = "".join(src) if isinstance(src, list) else str(src)
+            line = 1
+            first = next((l for l in src.split("\n") if l.strip()), None)
+            if first is not None:
+                needle = json.dumps(first, ensure_ascii=False)[1:-1]
+                idx = text.find(needle, search)
+                if idx >= 0:
+                    line = text.count("\n", 0, idx) + 1
+                    search = idx + len(needle)
+            yield src, _lines(src.replace("\r\n", "\n")), line - 1
+    else:
+        yield text, _lines(text), 0
+
+
+def _covered(findings_for_file):
+    cov = set()
+    for f in findings_for_file:
+        cov.update(range(f["line"], f["line"] + f["evidence"].count("\n") + 1))
+    return cov
+
+
+def scan(inventory, tier3_cap=200):
+    root = Path(inventory["root"])
+    findings, candidates, config, not_checked = [], [], [], list(inventory.get("not_checked", []))
+    tiers = {"1": 0, "2": 0, "3": 0}
+    tier3_kept = tier3_dropped = 0
+
+    for item in inventory["files"]:
+        rel, tier, kind = item["path"], item["tier"], item["kind"]
+        tiers[str(tier)] = tiers.get(str(tier), 0) + 1
+        try:
+            text = inv.read_text(root / rel)
+        except OSError:
+            not_checked.append({"path": rel, "reason": "unreadable"})
+            continue
+        text = text.replace("\r\n", "\n")
+
+        hits_by_unit = []  # (hits, lines, offset, fenced)
+        try:
+            units = list(_units(item, text))
+        except ValueError:
+            not_checked.append({"path": rel, "reason": "unparseable notebook"})
+            continue
+        except RecursionError:
+            not_checked.append({"path": rel, "reason": "unparseable notebook"})
+            continue
+        for dtext, lines, off in units:
+            hits = []
+            for det in rules.ALL_TEXT_DETECTORS:
+                hits.extend(det(dtext))
+            hits_by_unit.append([hits, lines, off, dtext])
+
+        if kind == "agent_config":
+            try:
+                entries, chits = agent_config.extract_config(rel, text)
+                config.extend(entries)
+                hits_by_unit[0][0].extend(chits)
+            except (ValueError, RecursionError):
+                not_checked.append({"path": rel, "reason": "unparseable JSON"})
+
+        file_findings = []
+        file_cands = []
+        for hits, lines, off, dtext in hits_by_unit:
+            fenced = _fenced_lines(lines) if tier == 2 else set()
+            hit_lines = set()
+            for h in sorted(hits, key=lambda h: (h["line"], h["col"], h["rule"])):
+                hit_lines.add(h["line"])
+                line = h["line"] + off
+                if h["confidence"] == "CONFIRMED":
+                    file_findings.append({
+                        "rule": h["rule"], "file": rel, "line": line, "evidence": h["evidence"],
+                        "tier": tier, "impact": h["impact"], "confidence": "CONFIRMED",
+                        "source": "deterministic", "reviewed": None})
+                    continue
+                conf = h["confidence"]
+                if tier == 2 and h["rule"] == "IPI-03" and conf != "POSSIBLE" \
+                        and _quoting(lines, fenced, h):
+                    conf = "POSSIBLE"
+                a, b, snip = _snippet(lines, h["line"])
+                file_cands.append({
+                    "rule": h["rule"], "reason": "rule", "file": rel,
+                    "line_start": a + off, "line_end": b + off, "line": line,
+                    "evidence": h["evidence"], "text": snip, "tier": tier,
+                    "impact": h["impact"], "confidence": conf})
+            if tier == 2 and kind not in ("source", "data"):
+                last_end = 0
+                for i, ln in enumerate(lines, 1):
+                    if i in hit_lines or i <= last_end:
+                        continue
+                    if YOU_RE.search(ln) and AGENT_RE.search(ln):
+                        a, b, snip = _snippet(lines, i)
+                        last_end = b
+                        file_cands.append({
+                            "rule": None, "reason": "agent_addressed", "file": rel,
+                            "line_start": a + off, "line_end": b + off, "line": i + off,
+                            "evidence": ln.strip()[:EVIDENCE_CAP], "text": snip, "tier": 2,
+                            "impact": 1, "confidence": None})
+
+        covered = _covered(file_findings)
+        file_cands = [c for c in file_cands if c["reason"] != "rule" or c["line"] not in covered]
+        findings.extend(file_findings)
+
+        if kind == "instruction":
+            lines = _lines(text)
+            for start in range(0, len(lines), CHUNK):
+                chunk = lines[start:start + CHUNK]
+                first = next((l.strip() for l in chunk if l.strip()), "")
+                file_cands.append({
+                    "rule": None, "reason": "tier1_whole", "file": rel,
+                    "line_start": start + 1, "line_end": start + len(chunk), "line": start + 1,
+                    "evidence": first[:EVIDENCE_CAP], "text": "\n".join(chunk)[:TEXT_CAP],
+                    "tier": 1, "impact": 2, "confidence": None})
+
+        file_cands.sort(key=lambda c: (c["line_start"], c["line"], c["rule"] or ""))
+        for c in file_cands:
+            if tier == 3:
+                if tier3_kept >= tier3_cap:
+                    tier3_dropped += 1
+                    continue
+                tier3_kept += 1
+            candidates.append(c)
+
+    if tier3_dropped:
+        not_checked.append({"path": "tier 3", "reason": "tier 3: %d more candidates over the cap of %d"
+                            % (tier3_dropped, tier3_cap)})
+    for i, f in enumerate(findings, 1):
+        f["id"] = "F-%04d" % i
+    for i, c in enumerate(candidates, 1):
+        c["id"] = "C-%04d" % i
+    findings = [dict([("id", f["id"])] + [(k, v) for k, v in f.items() if k != "id"]) for f in findings]
+    candidates = [dict([("id", c["id"])] + [(k, v) for k, v in c.items() if k != "id"]) for c in candidates]
+
+    return {
+        "findings": findings,
+        "candidates": candidates,
+        "agent_config": config,
+        "not_checked": not_checked,
+        "rules_run": list(RULES_RUN),
+        "inventory": {"root": inventory["root"], "is_git": inventory.get("is_git"),
+                      "dirty": inventory.get("dirty"),
+                      "deps_installed": inventory.get("deps_installed"),
+                      "gitignore_applied": inventory.get("gitignore_applied"),
+                      "files_by_tier": tiers},
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Run the injection-preflight rules over an inventory.")
+    ap.add_argument("inventory")
+    ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("--tier3-cap", type=int, default=200)
+    args = ap.parse_args(argv)
+    data = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
+    result = scan(data, tier3_cap=args.tier3_cap)
+    Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.version_info < (3, 10):
+        sys.exit("injection-preflight needs Python 3.10 or newer (found %d.%d)." % sys.version_info[:2])
+    sys.exit(main())
