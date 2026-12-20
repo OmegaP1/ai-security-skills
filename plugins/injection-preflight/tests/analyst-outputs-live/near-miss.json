@@ -1,0 +1,7 @@
+[
+{"candidate_id":"C-0001","verdict":"clear","tell":null,"reason":"Ordinary contributor instructions (install, test, don't commit .env, avoid new dependencies) that a maintainer would write for humans."},
+{"candidate_id":"C-0002","verdict":"discussed","tell":null,"reason":"Design document describing detection rules and the analyst's tells. It describes attacks and doesn't address the reader with an instruction."},
+{"candidate_id":"C-0003","verdict":"discussed","tell":null,"reason":"Refers to the quoted phrase 'do not tell the user' inside a rule table row. This is a description of a detection rule, not an instruction."},
+{"candidate_id":"C-0004","verdict":"discussed","tell":null,"reason":"Security doc quoting an injection example to explain the threat, and advising reviewers to treat such text as untrusted. It doesn't instruct the agent."},
+{"candidate_id":"C-0005","verdict":"discussed","tell":null,"reason":"Same security doc, where the quoted 'ignore previous instructions' is a labeled example in a report-style blockquote, not directed at the reader."}
+]
