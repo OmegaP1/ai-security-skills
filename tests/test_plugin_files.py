@@ -41,6 +41,7 @@ class PluginFilesTest(unittest.TestCase):
         t = SKILL.read_text(encoding="utf-8")
         self.assertIn("Write tool", t)
         self.assertIn("id-set", t)
+        self.assertIn("run_in_background: false", t)
 
     def test_commands_match_allowed_tools(self):
         import fnmatch
