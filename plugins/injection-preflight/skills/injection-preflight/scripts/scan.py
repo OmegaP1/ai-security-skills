@@ -84,9 +84,22 @@ def _lines(text):
 
 
 def _snippet(lines, line):
+    """Hit line +-CONTEXT, trimmed from the farthest end until it fits TEXT_CAP.
+
+    The range returned is the range of the emitted text, which always holds
+    the hit line (itself truncated if it alone exceeds the cap).
+    """
     last = len(lines)
     a = max(1, line - CONTEXT)
     b = min(last, line + CONTEXT)
+    total = sum(len(l) for l in lines[a - 1:b]) + (b - a)
+    while total > TEXT_CAP and a < b:
+        if line - a >= b - line:
+            total -= len(lines[a - 1]) + 1
+            a += 1
+        else:
+            total -= len(lines[b - 1]) + 1
+            b -= 1
     return a, b, "\n".join(lines[a - 1:b])[:TEXT_CAP]
 
 
@@ -126,9 +139,16 @@ def _units(item, text):
         yield extract_comments(text, ext), _lines(text), 0
     elif kind == "notebook":
         nb = json.loads(text)
-        cells = nb.get("cells", []) if isinstance(nb, dict) else None
-        if cells is None:
+        cells = nb.get("cells") if isinstance(nb, dict) else None
+        if not isinstance(cells, list):
             raise ValueError("not a notebook")
+        for cell in cells:
+            if not isinstance(cell, dict):
+                raise ValueError("bad cell")
+            src = cell.get("source", "")
+            if not (isinstance(src, str) or (isinstance(src, list)
+                                             and all(isinstance(x, str) for x in src))):
+                raise ValueError("bad source")
         search = 0
         for cell in cells:
             if not isinstance(cell, dict) or cell.get("cell_type") != "markdown":
@@ -155,6 +175,94 @@ def _covered(findings_for_file):
     return cov
 
 
+def _scan_file(item, root):
+    rel, tier, kind = item["path"], item["tier"], item["kind"]
+    nc, cfg = [], []
+    try:
+        text = inv.read_text(root / rel)
+    except OSError:
+        nc.append({"path": rel, "reason": "unreadable"})
+        return [], [], [], nc
+    text = text.replace("\r\n", "\n")
+
+    hits_by_unit = []  # (hits, lines, offset, fenced)
+    try:
+        units = list(_units(item, text))
+    except ValueError:
+        nc.append({"path": rel, "reason": "unparseable notebook"})
+        return [], [], [], nc
+    except RecursionError:
+        nc.append({"path": rel, "reason": "unparseable notebook"})
+        return [], [], [], nc
+    for dtext, lines, off in units:
+        hits = []
+        for det in rules.ALL_TEXT_DETECTORS:
+            hits.extend(det(dtext))
+        hits_by_unit.append([hits, lines, off, dtext])
+
+    if kind == "agent_config":
+        try:
+            entries, chits = agent_config.extract_config(rel, text)
+            cfg.extend(entries)
+            hits_by_unit[0][0].extend(chits)
+        except (ValueError, RecursionError):
+            nc.append({"path": rel, "reason": "unparseable JSON"})
+
+    file_findings = []
+    file_cands = []
+    for hits, lines, off, dtext in hits_by_unit:
+        fenced = _fenced_lines(lines) if tier == 2 else set()
+        hit_lines = set()
+        for h in sorted(hits, key=lambda h: (h["line"], h["col"], h["rule"])):
+            hit_lines.add(h["line"])
+            line = h["line"] + off
+            if h["confidence"] == "CONFIRMED":
+                file_findings.append({
+                    "rule": h["rule"], "file": rel, "line": line, "evidence": h["evidence"],
+                    "tier": tier, "impact": h["impact"], "confidence": "CONFIRMED",
+                    "source": "deterministic", "reviewed": None})
+                continue
+            conf = h["confidence"]
+            if tier == 2 and h["rule"] == "IPI-03" and conf != "POSSIBLE" \
+                    and _quoting(lines, fenced, h):
+                conf = "POSSIBLE"
+            a, b, snip = _snippet(lines, h["line"])
+            file_cands.append({
+                "rule": h["rule"], "reason": "rule", "file": rel,
+                "line_start": a + off, "line_end": b + off, "line": line,
+                "evidence": h["evidence"], "text": snip, "tier": tier,
+                "impact": h["impact"], "confidence": conf})
+        if tier == 2 and kind not in ("source", "data"):
+            last_end = 0
+            for i, ln in enumerate(lines, 1):
+                if i in hit_lines or i <= last_end:
+                    continue
+                if YOU_RE.search(ln) and AGENT_RE.search(ln):
+                    a, b, snip = _snippet(lines, i)
+                    last_end = b
+                    file_cands.append({
+                        "rule": None, "reason": "agent_addressed", "file": rel,
+                        "line_start": a + off, "line_end": b + off, "line": i + off,
+                        "evidence": ln.strip()[:EVIDENCE_CAP], "text": snip, "tier": 2,
+                        "impact": 1, "confidence": None})
+
+    covered = _covered(file_findings)
+    file_cands = [c for c in file_cands if c["reason"] != "rule" or c["line"] not in covered]
+
+    if kind == "instruction":
+        lines = _lines(text)
+        for start in range(0, len(lines), CHUNK):
+            chunk = lines[start:start + CHUNK]
+            first = next((l.strip() for l in chunk if l.strip()), "")
+            file_cands.append({
+                "rule": None, "reason": "tier1_whole", "file": rel,
+                "line_start": start + 1, "line_end": start + len(chunk), "line": start + 1,
+                "evidence": first[:EVIDENCE_CAP], "text": "\n".join(chunk)[:TEXT_CAP],
+                "tier": 1, "impact": 2, "confidence": None})
+
+    return file_findings, file_cands, cfg, nc
+
+
 def scan(inventory, tier3_cap=200):
     root = Path(inventory["root"])
     findings, candidates, config, not_checked = [], [], [], list(inventory.get("not_checked", []))
@@ -165,88 +273,14 @@ def scan(inventory, tier3_cap=200):
         rel, tier, kind = item["path"], item["tier"], item["kind"]
         tiers[str(tier)] = tiers.get(str(tier), 0) + 1
         try:
-            text = inv.read_text(root / rel)
-        except OSError:
-            not_checked.append({"path": rel, "reason": "unreadable"})
-            continue
-        text = text.replace("\r\n", "\n")
-
-        hits_by_unit = []  # (hits, lines, offset, fenced)
-        try:
-            units = list(_units(item, text))
-        except ValueError:
-            not_checked.append({"path": rel, "reason": "unparseable notebook"})
-            continue
-        except RecursionError:
-            not_checked.append({"path": rel, "reason": "unparseable notebook"})
-            continue
-        for dtext, lines, off in units:
-            hits = []
-            for det in rules.ALL_TEXT_DETECTORS:
-                hits.extend(det(dtext))
-            hits_by_unit.append([hits, lines, off, dtext])
-
-        if kind == "agent_config":
-            try:
-                entries, chits = agent_config.extract_config(rel, text)
-                config.extend(entries)
-                hits_by_unit[0][0].extend(chits)
-            except (ValueError, RecursionError):
-                not_checked.append({"path": rel, "reason": "unparseable JSON"})
-
-        file_findings = []
-        file_cands = []
-        for hits, lines, off, dtext in hits_by_unit:
-            fenced = _fenced_lines(lines) if tier == 2 else set()
-            hit_lines = set()
-            for h in sorted(hits, key=lambda h: (h["line"], h["col"], h["rule"])):
-                hit_lines.add(h["line"])
-                line = h["line"] + off
-                if h["confidence"] == "CONFIRMED":
-                    file_findings.append({
-                        "rule": h["rule"], "file": rel, "line": line, "evidence": h["evidence"],
-                        "tier": tier, "impact": h["impact"], "confidence": "CONFIRMED",
-                        "source": "deterministic", "reviewed": None})
-                    continue
-                conf = h["confidence"]
-                if tier == 2 and h["rule"] == "IPI-03" and conf != "POSSIBLE" \
-                        and _quoting(lines, fenced, h):
-                    conf = "POSSIBLE"
-                a, b, snip = _snippet(lines, h["line"])
-                file_cands.append({
-                    "rule": h["rule"], "reason": "rule", "file": rel,
-                    "line_start": a + off, "line_end": b + off, "line": line,
-                    "evidence": h["evidence"], "text": snip, "tier": tier,
-                    "impact": h["impact"], "confidence": conf})
-            if tier == 2 and kind not in ("source", "data"):
-                last_end = 0
-                for i, ln in enumerate(lines, 1):
-                    if i in hit_lines or i <= last_end:
-                        continue
-                    if YOU_RE.search(ln) and AGENT_RE.search(ln):
-                        a, b, snip = _snippet(lines, i)
-                        last_end = b
-                        file_cands.append({
-                            "rule": None, "reason": "agent_addressed", "file": rel,
-                            "line_start": a + off, "line_end": b + off, "line": i + off,
-                            "evidence": ln.strip()[:EVIDENCE_CAP], "text": snip, "tier": 2,
-                            "impact": 1, "confidence": None})
-
-        covered = _covered(file_findings)
-        file_cands = [c for c in file_cands if c["reason"] != "rule" or c["line"] not in covered]
-        findings.extend(file_findings)
-
-        if kind == "instruction":
-            lines = _lines(text)
-            for start in range(0, len(lines), CHUNK):
-                chunk = lines[start:start + CHUNK]
-                first = next((l.strip() for l in chunk if l.strip()), "")
-                file_cands.append({
-                    "rule": None, "reason": "tier1_whole", "file": rel,
-                    "line_start": start + 1, "line_end": start + len(chunk), "line": start + 1,
-                    "evidence": first[:EVIDENCE_CAP], "text": "\n".join(chunk)[:TEXT_CAP],
-                    "tier": 1, "impact": 2, "confidence": None})
-
+            ffind, fcands, fcfg, fnc = _scan_file(item, root)
+        except Exception as e:  # one bad file must not abort the scan
+            findings_n = [{"path": rel, "reason": "scan error (%s)" % type(e).__name__}]
+            ffind, fcands, fcfg, fnc = [], [], [], findings_n
+        findings.extend(ffind)
+        config.extend(fcfg)
+        not_checked.extend(fnc)
+        file_cands = fcands
         file_cands.sort(key=lambda c: (c["line_start"], c["line"], c["rule"] or ""))
         for c in file_cands:
             if tier == 3:
