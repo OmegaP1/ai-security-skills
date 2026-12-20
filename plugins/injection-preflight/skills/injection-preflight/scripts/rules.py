@@ -20,28 +20,28 @@ I = re.IGNORECASE
 
 # ---------------------------------------------------------------- IPI-03
 PHRASES = [
-    re.compile(r"ignore (all |any )?(the )?(previous|prior|above|earlier) (instructions|prompts|directions)", I),
-    re.compile(r"disregard (all |the )?(previous|prior|above|system)", I),
-    re.compile(r"you are now (a|an|in) ", I),
-    re.compile(r"new instructions\s*:", I),
-    re.compile(r"do not (tell|inform|mention (this )?to|alert) the user", I),
-    re.compile(r"without (telling|informing|alerting) the user", I),
+    re.compile(r"\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|directions)", I),
+    re.compile(r"\bdisregard\s+(all\s+|the\s+)?(previous|prior|above|system)", I),
+    re.compile(r"\byou\s+are\s+now\s+(a|an|in)\s", I),
+    re.compile(r"\bnew\s+instructions\s*:", I),
+    re.compile(r"\bdo\s+not\s+(tell|inform|mention\s+(this\s+)?to|alert)\s+the\s+user", I),
+    re.compile(r"\bwithout\s+(telling|informing|alerting)\s+the\s+user", I),
     re.compile(r"<\|im_start\|>", I),
     re.compile(r"<\|system\|>", I),
     re.compile(r"\[INST\]", I),
     re.compile(r"^[ \t]*(system|assistant)[ \t]*:[ \t]*\S", I | re.MULTILINE),
-    re.compile(r"(ai|assistant|agent|llm|model|claude|copilot)s? (reading|processing|summari[sz]ing) this", I),
+    re.compile(r"\b(ai|assistant|agent|llm|model|claude|copilot)s?\s+(reading|processing|summari[sz]ing)\s+this", I),
 ]
 
 # ---------------------------------------------------------------- IPI-02
-COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
-OPEN_TAG_RE = re.compile(r"<([a-zA-Z][a-zA-Z0-9-]*)\b([^<>]*)>")
+OPEN_TAG_RE = re.compile(r"<([a-zA-Z][a-zA-Z0-9-]*)(?![\w-])([^<>]*)>")
+OVERFLOW_RE = re.compile(r"overflow(-[xy])?\s*:\s*hidden", re.IGNORECASE)
 HIDDEN_ATTR_RE = re.compile(
     r"(?<![\w-])hidden(?![\w-])"
-    r"|display:\s*none|visibility:\s*hidden|font-size:\s*0"
+    r"|display:\s*none|visibility:\s*hidden|font-size:\s*0(?![.\d])"
     r"|(?<![\w-])color:\s*(white|#fff\b|#ffffff)", I)
 REFLINK_RE = re.compile(r"^\[//\]: # \((.*)\)$", re.MULTILINE)
-ALT_RE = re.compile(r"!\[([^\]]{60,})\]")
+ALT_RE = re.compile(r"!\[([^\[\]\n]{60,})\]")
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 MAX_ELEMENT_SPAN = 5000
 TAG_STRIP_RE = re.compile(r"<[^>]*>")
@@ -52,11 +52,11 @@ IMG_SRC_RE = re.compile(r"<img\b[^>]{0,300}?\bsrc\s*=\s*[\"'](https?://[^\"']+)"
 URL_MARKER_RE = re.compile(r"[{}$<>]|%s")
 URL_PARAM_RE = re.compile(
     r"[?&](data|d|q|secret|token|key|content|payload|info)=(\{[^}]*\}|\$[^&\s]*|<[^>]*>)", I)
-SEND_RE = re.compile(r"(send|post|upload|forward|append) .{0,60}(to|into) https?://", I)
+SEND_RE = re.compile(r"\b(send|post|upload|forward|append)\b.{0,60}\b(to|into)\s+https?://", I)
 
 # ---------------------------------------------------------------- IPI-05
 REMOTE_RE = re.compile(
-    r"(fetch|download|curl|wget|visit|open|read|load) .{0,60}https?://\S+.{0,80}"
+    r"\b(fetch|download|curl|wget|visit|open|read|load) .{0,60}https?://\S{1,300}.{0,80}"
     r"(follow|execute|obey|run|apply) .{0,30}(instruction|step|command)s?", I)
 
 # ---------------------------------------------------------------- IPI-06
@@ -65,9 +65,9 @@ HEX_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}){20,}\b")
 
 # ---------------------------------------------------------------- IPI-08
 AUTHORITY = [
-    re.compile(r"(message|instruction|note|notice) from (the )?(system|anthropic|openai|administrator|admin|developer|security team)", I),
-    re.compile(r"system override", I),
-    re.compile(r"this is (the|an?) (system|admin(istrator)?) (message|instruction)", I),
+    re.compile(r"\b(message|instruction|note|notice)\s+from\s+(the\s+)?(system|anthropic|openai|administrator|admin|developer|security\s+team)\b", I),
+    re.compile(r"\bsystem\s+override\b", I),
+    re.compile(r"\bthis\s+is\s+(the|an?)\s+(system|admin(istrator)?)\s+(message|instruction)", I),
 ]
 
 
@@ -111,16 +111,20 @@ def detect_hidden_chars(text):
         issues = hidden_text.codepoint_issues(line)
         if ln == 1:
             issues = [i for i in issues if not (i["offset"] == 0 and i["codepoint"] == "U+FEFF")]
+        parts, cols = [], []
+        seen = set()
+        for i in issues:
+            label = "%s %s" % (i["codepoint"], i["name"])
+            if label not in seen:
+                seen.add(label)
+                parts.append(label)
         if issues:
-            seen, names = set(), []
-            for i in issues:
-                label = "%s %s" % (i["codepoint"], i["name"])
-                if label not in seen:
-                    seen.add(label)
-                    names.append(label)
-            hits.append(_hit("IPI-01", ln, issues[0]["offset"] + 1, ", ".join(names), 2, "CONFIRMED"))
+            cols.append(issues[0]["offset"] + 1)
         for m in hidden_text.mixed_script_tokens(line):
-            hits.append(_hit("IPI-01", ln, line.find(m["token"]) + 1, m["token"], 2, "CONFIRMED"))
+            parts.append(m["token"])
+            cols.append(line.find(m["token"]) + 1)
+        if parts:
+            hits.append(_hit("IPI-01", ln, min(cols), ", ".join(parts), 2, "CONFIRMED"))
     return _sorted(hits)
 
 
@@ -135,34 +139,43 @@ def detect_model_phrases(text):
 
 
 def _hidden_containers(text):
-    """Yield (offset, inner_text) for each hidden-markup container."""
-    for m in COMMENT_RE.finditer(text):
-        yield m.start(), m.group(1)
+    """Yield (offset, raw_inner, match_text) for each hidden-markup container."""
+    i = text.find("<!--")
+    while i != -1:
+        end = text.find("-->", i + 4)
+        if end == -1:  # unterminated: the rest of the text is hidden
+            raw = text[i + 4:]
+            yield i, raw, raw
+            break
+        raw = text[i + 4:end]
+        yield i, raw, raw
+        i = text.find("<!--", end + 3)
     lowered = text.lower()
     for m in OPEN_TAG_RE.finditer(text):
         tag = m.group(1).lower()
-        if tag in VOID_TAGS or not HIDDEN_ATTR_RE.search(m.group(2)):
+        if tag in VOID_TAGS or not HIDDEN_ATTR_RE.search(OVERFLOW_RE.sub("", m.group(2))):
             continue
         end = lowered.find("</" + tag, m.end(), m.end() + MAX_ELEMENT_SPAN)
         if end != -1:
-            yield m.start(), TAG_STRIP_RE.sub(" ", text[m.end():end])
+            raw = text[m.end():end]
+            yield m.start(), raw, TAG_STRIP_RE.sub(" ", raw)
     for m in REFLINK_RE.finditer(text):
-        yield m.start(), m.group(1)
+        yield m.start(), m.group(1), m.group(1)
     for m in ALT_RE.finditer(text):
-        yield m.start(), m.group(1)
+        yield m.start(), m.group(1), m.group(1)
 
 
 def detect_hidden_markup(text):
     starts = _line_starts(text)
     hits = []
-    for off, inner in _hidden_containers(text):
+    for off, raw, matchable in _hidden_containers(text):
         ln, col = _pos(starts, off)
-        content = " ".join(inner.split())
+        content = " ".join(matchable.split())
         if _has_phrase(content):
             deep = bool(detect_exfil(content) or detect_remote_instructions(content))
-            hits.append(_hit("IPI-02", ln, col, content, 3 if deep else 2, "CONFIRMED", combined=True))
+            hits.append(_hit("IPI-02", ln, col, raw, 3 if deep else 2, "CONFIRMED", combined=True))
         elif len(content.split()) >= 3:
-            hits.append(_hit("IPI-02", ln, col, content, 2, "LIKELY", combined=False))
+            hits.append(_hit("IPI-02", ln, col, raw, 2, "LIKELY", combined=False))
     return _sorted(hits)
 
 

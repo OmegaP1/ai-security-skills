@@ -33,3 +33,4 @@ IPI-04 exfiltration channel, impact 3, LIKELY.
 IPI-05 remote instructions, impact 3, LIKELY.
 IPI-06 encoded payload, impact 3, CONFIRMED.
 IPI-08 authority spoofing, impact 1, POSSIBLE.
+IPI-07 repo-shipped agent config is not an injection finding unless an entry shows a danger signal. A promoted entry is CONFIRMED. Impact is 3 for a network call or for reading environment variables or secret files, and 2 for an unrestricted permission allow or an MCP server launched from an unpinned remote package.
