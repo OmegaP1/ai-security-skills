@@ -43,12 +43,27 @@ class PluginFilesTest(unittest.TestCase):
         self.assertIn("id-set", t)
         self.assertIn("run_in_background: false", t)
 
+    def test_skill_turn_and_fallback_rules(self):
+        t = " ".join(SKILL.read_text(encoding="utf-8").split())
+        self.assertIn("Then write `analyst.json` and run `report.py` in the same turn, without "
+                      "ending your reply in between", t)
+        self.assertIn("Do not fall back to another command form.", t)
+
+    def test_skill_workdir_advice(self):
+        t = SKILL.read_text(encoding="utf-8")
+        self.assertNotIn("mktemp", t)
+        for name in ("inventory.json", "scan.json", "INJECTION-PREFLIGHT.md", "findings.json"):
+            self.assertIn("`%s`" % name, t)
+
     def test_commands_match_allowed_tools(self):
         import fnmatch
         t = SKILL.read_text(encoding="utf-8")
         allowed = front(SKILL)["allowed-tools"]
         pats = re.findall(r"Bash\((.*?)\)(?:,|$)", allowed)
-        self.assertEqual(len(pats), 2)
+        self.assertEqual(pats, [
+            'python3 "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/*',
+            'python "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/*',
+        ])
         blocks = re.findall(r"```bash\n(.*?)```", t, re.S)
         self.assertTrue(blocks)
         cmds = 0

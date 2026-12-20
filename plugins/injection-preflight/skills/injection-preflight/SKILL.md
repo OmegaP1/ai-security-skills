@@ -30,9 +30,14 @@ The scripts need Python 3.10+ and nothing else: no packages, no network. Command
 
 **Command rules.** Each script run is exactly ONE Bash call with ONE command. No shell
 variables, no `&&`, `;` or `|`, no `mkdir` (the scripts create the output directory themselves).
-Replace `<repo>` with the real path of the repository and `<workdir>` with a real scratch
-directory outside the repository (for example a new folder under the system temp directory;
-you may create it with a single `mktemp -d` call, which may prompt for permission). Keep the
+Replace `<repo>` with the real path of the repository and `<workdir>` with a new scratch
+directory outside the repository that the Write tool can address: an absolute path in the
+platform's native form (on Windows a drive path such as `C:/Users/<you>/AppData/Local/Temp/...`,
+never a Git Bash path like `/tmp/...`), for example a new folder under the system temp
+directory named for the repository plus a timestamp. Do not create it first; the scripts
+create missing directories. The output file names are fixed: `inventory.json`, `scan.json`,
+`INJECTION-PREFLIGHT.md` and `findings.json`. The scripts refuse any other name, and
+`inventory.py` refuses a `<workdir>` inside the repository. Keep the
 `"${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/..."` part exactly as written,
 including the double quotes: the pre-approved tool patterns (`python3 "<root>/skills/injection-preflight/scripts/*`, and the same for `python`) only match that quoted form, and
 any other shape asks the user for permission on every call.

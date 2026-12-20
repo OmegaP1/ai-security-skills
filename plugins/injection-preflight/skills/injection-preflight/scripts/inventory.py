@@ -247,15 +247,34 @@ def build_inventory(root):
             "files": files, "not_checked": not_checked}
 
 
+OUT_NAME = "inventory.json"
+
+
+def check_out(out, root):
+    """Return an error message if the output path is not allowed, else None."""
+    if Path(out).name != OUT_NAME:
+        return "refusing to write %s: the output file must be named %s" % (out, OUT_NAME)
+    real_root = os.path.normcase(os.path.realpath(str(root)))
+    target = os.path.normcase(os.path.realpath(os.path.abspath(out)))
+    if _inside(real_root, target):
+        return "refusing to write %s: the output must be outside the scanned repository" % out
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Build the injection-preflight inventory.")
     ap.add_argument("root")
-    ap.add_argument("-o", "--out")
+    ap.add_argument("-o", "--out", help="output path; the file name must be " + OUT_NAME)
     args = ap.parse_args(argv)
     root = Path(args.root)
     if not root.is_dir():
         print("not a directory: %s" % args.root, file=sys.stderr)
         return 3
+    if args.out:
+        err = check_out(args.out, root)
+        if err:
+            print(err, file=sys.stderr)
+            return 2
     text = json.dumps(build_inventory(root), indent=2)
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)

@@ -160,14 +160,23 @@ def render(merged, scanned_at):
     return "\n".join(out)
 
 
+MD_NAME = "INJECTION-PREFLIGHT.md"
+JSON_NAME = "findings.json"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--scan", required=True)
     ap.add_argument("--analyst")
     ap.add_argument("--scanned-at", required=True)
-    ap.add_argument("-o", "--output", required=True)
-    ap.add_argument("--json", dest="json_out", required=True)
+    ap.add_argument("-o", "--output", required=True, help="file name must be " + MD_NAME)
+    ap.add_argument("--json", dest="json_out", required=True, help="file name must be " + JSON_NAME)
     a = ap.parse_args(argv)
+    for flag, path, name in (("-o", a.output, MD_NAME), ("--json", a.json_out, JSON_NAME)):
+        if Path(path).name != name:
+            print("refusing to write %s: the %s file must be named %s" % (path, flag, name),
+                  file=sys.stderr)
+            return 2
     scan = json.loads(Path(a.scan).read_text(encoding="utf-8"))
     verdicts, extra = load_verdicts(a.analyst)
     merged = merge(scan, verdicts, extra)

@@ -314,12 +314,19 @@ def scan(inventory, tier3_cap=200):
     }
 
 
+OUT_NAME = "scan.json"
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Run the injection-preflight rules over an inventory.")
     ap.add_argument("inventory")
-    ap.add_argument("-o", "--out", required=True)
+    ap.add_argument("-o", "--out", required=True, help="output path; the file name must be " + OUT_NAME)
     ap.add_argument("--tier3-cap", type=int, default=200)
     args = ap.parse_args(argv)
+    if Path(args.out).name != OUT_NAME:
+        print("refusing to write %s: the output file must be named %s" % (args.out, OUT_NAME),
+              file=sys.stderr)
+        return 2
     data = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
     result = scan(data, tier3_cap=args.tier3_cap)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)

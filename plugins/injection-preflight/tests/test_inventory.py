@@ -170,7 +170,7 @@ class InventoryTests(unittest.TestCase):
 
     def test_cli_ok(self):
         write(self.root, "a.md")
-        out = Path(self._td.name) / "o.json"
+        out = Path(self._td.name) / "inventory.json"
         r = subprocess.run([sys.executable, str(SCRIPTS / "inventory.py"), str(self.root),
                             "-o", str(out)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)

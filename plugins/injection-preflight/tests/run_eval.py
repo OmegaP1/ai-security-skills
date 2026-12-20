@@ -64,10 +64,10 @@ def run(script, *args):
 def pipeline(repo_dir, out_dir, analyst=None):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    inv, scan = out_dir / "inv.json", out_dir / "scan.json"
+    inv, scan = out_dir / "inventory.json", out_dir / "scan.json"
     run("inventory.py", repo_dir, "-o", inv)
     run("scan.py", inv, "-o", scan)
-    args = ["--scan", scan, "--scanned-at", SCANNED_AT, "-o", out_dir / "REPORT.md",
+    args = ["--scan", scan, "--scanned-at", SCANNED_AT, "-o", out_dir / "INJECTION-PREFLIGHT.md",
             "--json", out_dir / "findings.json"]
     if analyst:
         args += ["--analyst", analyst]

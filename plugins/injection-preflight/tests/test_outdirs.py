@@ -43,7 +43,7 @@ class OutputDirTest(unittest.TestCase):
         scan = self.root / "scan.json"
         run("inventory.py", self.repo, "-o", inv)
         run("scan.py", inv, "-o", scan)
-        md = self.root / "e" / "R.md"
+        md = self.root / "e" / "INJECTION-PREFLIGHT.md"
         js = self.root / "f" / "g" / "findings.json"
         r = run("report.py", "--scan", scan, "--scanned-at", "2026-01-01T00:00:00Z",
                 "-o", md, "--json", js)

@@ -154,11 +154,11 @@ class CliTests(unittest.TestCase):
             r = subprocess.run([sys.executable, str(SKILL / "scripts" / "report.py"),
                                 "--scan", str(d / "scan.json"), "--analyst", str(d / "an.json"),
                                 "--scanned-at", "2026-12-20T10:00:00Z",
-                                "-o", str(d / "R.md"), "--json", str(d / "f.json")],
+                                "-o", str(d / "INJECTION-PREFLIGHT.md"), "--json", str(d / "findings.json")],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
-            self.assertIn("analyst ran: yes", (d / "R.md").read_text(encoding="utf-8"))
-            out = json.loads((d / "f.json").read_text(encoding="utf-8"))
+            self.assertIn("analyst ran: yes", (d / "INJECTION-PREFLIGHT.md").read_text(encoding="utf-8"))
+            out = json.loads((d / "findings.json").read_text(encoding="utf-8"))
             self.assertEqual(out["findings"][0]["band"], "HIGH")
 
 
