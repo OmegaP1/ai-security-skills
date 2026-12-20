@@ -322,6 +322,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     data = json.loads(Path(args.inventory).read_text(encoding="utf-8"))
     result = scan(data, tier3_cap=args.tier3_cap)
+    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return 0
 

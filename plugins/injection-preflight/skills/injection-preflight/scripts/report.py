@@ -171,6 +171,8 @@ def main(argv=None):
     scan = json.loads(Path(a.scan).read_text(encoding="utf-8"))
     verdicts, extra = load_verdicts(a.analyst)
     merged = merge(scan, verdicts, extra)
+    Path(a.output).parent.mkdir(parents=True, exist_ok=True)
+    Path(a.json_out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.output).write_text(render(merged, a.scanned_at), encoding="utf-8", newline="\n")
     Path(a.json_out).write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
     return 0

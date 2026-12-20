@@ -258,6 +258,7 @@ def main(argv=None):
         return 3
     text = json.dumps(build_inventory(root), indent=2)
     if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         Path(args.out).write_text(text, encoding="utf-8")
     else:
         print(text)

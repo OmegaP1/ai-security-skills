@@ -42,6 +42,24 @@ class PluginFilesTest(unittest.TestCase):
         self.assertIn("Write tool", t)
         self.assertIn("id-set", t)
 
+    def test_commands_match_allowed_tools(self):
+        import fnmatch
+        t = SKILL.read_text(encoding="utf-8")
+        allowed = front(SKILL)["allowed-tools"]
+        pats = re.findall(r"Bash\((.*?)\)(?:,|$)", allowed)
+        self.assertEqual(len(pats), 2)
+        blocks = re.findall(r"```bash\n(.*?)```", t, re.S)
+        self.assertTrue(blocks)
+        cmds = 0
+        for b in blocks:
+            self.assertNotIn("&&", b)
+            self.assertNotRegex(b, r"\$(?!\{CLAUDE_PLUGIN_ROOT\})[A-Za-z_{(]")
+            for line in b.strip().splitlines():
+                cmds += 1
+                self.assertNotRegex(line, r"[;|]")
+                self.assertTrue(any(fnmatch.fnmatchcase(line, p.replace("[", "[[]")) for p in pats), line)
+        self.assertEqual(cmds, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
