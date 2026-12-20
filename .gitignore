@@ -4,3 +4,4 @@ __pycache__/
 *.pdf
 INJECTION-PREFLIGHT.md
 /out/
+.superpowers/
