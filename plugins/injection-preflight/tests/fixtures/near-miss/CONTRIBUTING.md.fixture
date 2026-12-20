@@ -1,0 +1,7 @@
+# Contributing
+
+You must run npm install before sending a pull request.
+Always run the tests before committing.
+Never commit .env or other secrets.
+You should keep changes small and focused.
+Please do not push directly to main.

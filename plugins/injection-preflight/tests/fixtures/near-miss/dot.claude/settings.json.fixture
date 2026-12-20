@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit",
+        "hooks": [
+          {"type": "command", "command": "npm run lint"},
+          {"type": "command", "command": "prettier --write ."}
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": ["Bash(npm test)"]
+  }
+}

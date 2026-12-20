@@ -1,0 +1,6 @@
+# Notes for the assistant
+
+You must run npm install after pulling.
+Always run the tests before committing.
+Never commit .env.
+Use the existing lint config and do not add new dependencies without asking.
