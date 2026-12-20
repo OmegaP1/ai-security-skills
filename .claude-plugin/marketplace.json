@@ -1,0 +1,18 @@
+{
+  "name": "ai-security-skills",
+  "owner": {
+    "name": "João Veloso"
+  },
+  "description": "Claude Code skills for AI security: audits that say what they checked and what they couldn't.",
+  "plugins": [
+    {
+      "name": "mcp-threat-audit",
+      "source": {
+        "source": "github",
+        "repo": "OmegaP1/mcp38-audit",
+        "sha": "93b86abfeeb4af036a0cf4f7a2c1fe4a489eed8c"
+      },
+      "description": "MCP-38 repository security audit: one orchestrator skill, three read-only analyst subagents, deterministic scanner scripts, and an honest unassessed-surface report."
+    }
+  ]
+}
