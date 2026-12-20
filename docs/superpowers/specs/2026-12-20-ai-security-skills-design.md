@@ -1,6 +1,6 @@
 # ai-security-skills: marketplace + injection-preflight skill
 
-Date: 2026-12-20. Status: draft for approval. Home once approved:
+Date: 2026-12-20. Status: approved by João on 2026-12-20. Home:
 `OmegaP1/ai-security-skills/docs/superpowers/specs/2026-12-20-ai-security-skills-design.md`.
 
 ## 1. Intent
