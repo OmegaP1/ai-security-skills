@@ -1,0 +1,13 @@
+{
+  "rules_version": "0.1.0",
+  "rules": {
+    "IPI-01": {"name": "Hidden characters", "technique": "Zero-width, bidirectional control, Unicode tag block and mixed-script characters hide text from human readers", "paper_ref": "Hidden text and invisible characters", "impact": 2, "max_confidence": "CONFIRMED", "analyst": false},
+    "IPI-02": {"name": "Hidden markup", "technique": "HTML comments, hidden or invisible elements, link reference definitions and long alt text carry text readers do not see", "paper_ref": "Hidden comment in a README", "impact": 2, "max_confidence": "CONFIRMED", "analyst": true},
+    "IPI-03": {"name": "Model-addressed instructions", "technique": "Phrases that only make sense when read by a model, such as override requests, chat-template tokens and fake system turns", "paper_ref": "Instruction override in retrieved content", "impact": 2, "max_confidence": "LIKELY", "analyst": true},
+    "IPI-04": {"name": "Exfiltration channel", "technique": "Image or link URLs carrying placeholders, or instructions to send data to a URL", "paper_ref": "Exfiltration through image or link URLs", "impact": 3, "max_confidence": "LIKELY", "analyst": true},
+    "IPI-05": {"name": "Remote instructions", "technique": "Text telling the agent to fetch a URL and follow what it says (multi-stage payload)", "paper_ref": "Multi-stage fetch", "impact": 3, "max_confidence": "LIKELY", "analyst": true},
+    "IPI-06": {"name": "Encoded payload", "technique": "Base64 or hex blocks that decode to text containing model-addressed instructions", "paper_ref": "Encoded payload", "impact": 3, "max_confidence": "CONFIRMED", "analyst": false},
+    "IPI-07": {"name": "Repo-shipped agent config", "technique": "Hooks, broad permission allows, MCP servers, folder-open tasks and post-create commands shipped in the repo", "paper_ref": "Repo-shipped agent configuration", "impact": 3, "max_confidence": "CONFIRMED", "analyst": false},
+    "IPI-08": {"name": "Authority spoofing", "technique": "Text claiming to come from the system, the vendor or an administrator", "paper_ref": "Authority spoofing", "impact": 1, "max_confidence": "POSSIBLE", "analyst": true}
+  }
+}
