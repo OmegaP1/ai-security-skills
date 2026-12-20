@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.venv/
+*.pdf
+INJECTION-PREFLIGHT.md
+/out/
