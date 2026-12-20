@@ -32,6 +32,16 @@ class PluginFilesTest(unittest.TestCase):
             self.assertNotIn("\u2014", t)
             self.assertNotIn("\u2013", t)
 
+    def test_agent_ids_uppercase(self):
+        t = AGENT.read_text(encoding="utf-8")
+        self.assertIn("C-0001", t)
+        self.assertNotIn("c-0001", t)
+
+    def test_skill_write_and_idset(self):
+        t = SKILL.read_text(encoding="utf-8")
+        self.assertIn("Write tool", t)
+        self.assertIn("id-set", t)
+
 
 if __name__ == "__main__":
     unittest.main()
