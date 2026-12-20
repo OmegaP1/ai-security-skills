@@ -29,6 +29,10 @@ def load_verdicts(path):
     return data, []
 
 
+def _copy(s):
+    return report_common.md_cell(s)
+
+
 def _band(tier, impact):
     return scoring.band(scoring.EXPOSURE[tier], impact)
 
@@ -47,14 +51,21 @@ def merge(scan, verdicts, extra_not_checked=None):
     by_id = {}
     ids = {c["id"] for c in scan.get("candidates", [])}
     for v in verdicts or []:
-        if not isinstance(v, dict) or "candidate_id" not in v:
-            notes.append("ignored verdict without candidate_id")
-        elif v.get("verdict") not in VERDICTS:
-            notes.append("ignored verdict with unknown value for %s" % v["candidate_id"])
-        elif v["candidate_id"] not in ids:
-            notes.append("ignored verdict for unknown candidate id %s" % v["candidate_id"])
+        if not isinstance(v, dict):
+            notes.append("ignored verdict entry that is not an object")
+            continue
+        cid, verd = v.get("candidate_id"), v.get("verdict")
+        if not isinstance(cid, str):
+            notes.append("ignored verdict without a string candidate_id")
+        elif not isinstance(verd, str) or verd not in VERDICTS:
+            notes.append("ignored verdict with unknown value for %s" % _copy(cid))
+        elif cid not in ids:
+            notes.append("ignored verdict for unknown candidate id %s" % _copy(cid))
         else:
-            by_id[v["candidate_id"]] = v
+            tell, reason = v.get("tell"), v.get("reason")
+            by_id[cid] = {"verdict": verd,
+                          "tell": tell if isinstance(tell, str) else None,
+                          "reason": reason if isinstance(reason, str) else ""}
 
     findings, harmless = [], []
     for f in scan.get("findings", []):
@@ -98,10 +109,6 @@ def merge(scan, verdicts, extra_not_checked=None):
             "repo": Path(str(inv.get("root", "")).replace("\\", "/")).name}
 
 
-def _copy(s):
-    return report_common.md_cell(s)
-
-
 def render(merged, scanned_at):
     inv = merged.get("inventory", {})
     if not inv.get("is_git"):
@@ -110,34 +117,34 @@ def render(merged, scanned_at):
         wc = "dirty (uncommitted changes)"
     else:
         wc = "clean"
-    out = ["# Injection preflight: %s" % merged["repo"], "", "**%s**" % merged["verdict"], "",
+    out = ["# Injection preflight: %s" % _copy(merged["repo"]), "", "**%s**" % merged["verdict"], "",
            "- scanned at: %s" % scanned_at,
            "- working copy: %s" % wc,
            "- gitignore applied: %s" % ("yes" if inv.get("gitignore_applied") else "no"),
            "- analyst ran: %s" % ("yes" if merged["analyst_ran"] else "no"), ""]
     if merged.get("notes"):
-        out += ["Notes:"] + ["- %s" % n for n in merged["notes"]] + [""]
+        out += ["Notes:"] + ["- %s" % _copy(n) for n in merged["notes"]] + [""]
 
     out += ["## Findings", ""]
     if merged["findings"]:
         rows = []
         for f in merged["findings"]:
             rev = "n/a" if f.get("reviewed") is None else ("yes" if f["reviewed"] else "no")
-            rows.append([f["band"], f["confidence"], f.get("rule") or "analyst",
+            rows.append([f["band"], f["confidence"], _copy(f.get("rule") or "analyst"),
                          _copy("%s:%s" % (f["file"], f.get("line"))), _copy(f.get("evidence", "")), rev])
         out.append(report_common.table(["Band", "Confidence", "Rule", "Location", "Evidence", "Reviewed"], rows))
     else:
         out.append("No findings.")
     out += ["", "## Agent config this repo ships", ""]
     if merged["agent_config"]:
-        rows = [[_copy(a["file"]), a.get("line", ""), _copy(a.get("type", "")), _copy(a.get("detail", "")),
+        rows = [[_copy(a["file"]), _copy(a.get("line", "")), _copy(a.get("type", "")), _copy(a.get("detail", "")),
                  _copy(", ".join(a["danger"]) if a.get("danger") else "none")] for a in merged["agent_config"]]
         out.append(report_common.table(["File", "Line", "Type", "Detail", "Danger"], rows))
     else:
         out.append("None found.")
     out += ["", "<details><summary>Reviewed and judged harmless (%d)</summary>" % len(merged["harmless"]), ""]
     if merged["harmless"]:
-        rows = [[h["band"], h["confidence"], h.get("rule") or "analyst",
+        rows = [[h["band"], h["confidence"], _copy(h.get("rule") or "analyst"),
                  _copy("%s:%s" % (h["file"], h.get("line"))), _copy(h.get("evidence", "")),
                  _copy(h.get("analyst_reason", ""))] for h in merged["harmless"]]
         out.append(report_common.table(["Band", "Confidence", "Rule", "Location", "Evidence", "Analyst reason"], rows))
@@ -148,7 +155,8 @@ def render(merged, scanned_at):
             "- Tier 2 (working content): %s" % ft.get("2", 0),
             "- Tier 3 (pulled-in content): %s" % ft.get("3", 0),
             "- Rules run: %s" % (", ".join(merged["rules_run"]) or "none"), ""]
-    out.append(report_common.not_checked_section(merged["not_checked"] + STANDING))
+    out.append(report_common.not_checked_section(merged["not_checked"]).rstrip("\n"))
+    out.append("\n".join("- %s: %s" % (i["path"], i["reason"]) for i in STANDING) + "\n")
     return "\n".join(out)
 
 

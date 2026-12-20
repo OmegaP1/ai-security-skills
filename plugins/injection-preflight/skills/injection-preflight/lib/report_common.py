@@ -26,5 +26,5 @@ def not_checked_section(items: list[dict]) -> str:
     if not items:
         out.append("- Nothing was skipped.")
     for it in items:
-        out.append("- %s: %s" % (it.get("path", ""), it.get("reason", "")))
+        out.append("- %s: %s" % (md_cell(it.get("path", ""), 200), md_cell(it.get("reason", ""), 200)))
     return "\n".join(out) + "\n"

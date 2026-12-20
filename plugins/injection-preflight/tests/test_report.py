@@ -104,12 +104,39 @@ class MergeTests(unittest.TestCase):
             self.assertIsNone(report.load_verdicts(str(Path(d) / "missing.json"))[0])
 
 
+class HardeningTests(unittest.TestCase):
+    def test_malformed_verdicts_do_not_crash(self):
+        bad = [{"candidate_id": ["x"], "verdict": "clear"}, {"candidate_id": {"a": 1}, "verdict": "clear"},
+               "str", 5, {"candidate_id": "C1", "verdict": 7}]
+        m = report.merge(scan(candidates=[cand()]), bad)
+        self.assertEqual(len(m["notes"]), 5)
+        self.assertEqual(len(m["findings"]), 1)
+
+    def test_non_string_reason_dropped(self):
+        m = report.merge(scan(candidates=[cand()]), [{"candidate_id": "C1", "verdict": "clear", "reason": {"a": 1}}])
+        self.assertEqual(m["harmless"][0]["analyst_reason"], "")
+
+    def test_injection_in_ids_and_paths(self):
+        evil = "\n## Injected</details>"
+        sc = scan(candidates=[cand(rule=None, reason="tier1_whole", conf=None, file="f" + evil)],
+                  root="/x/rep" + evil)
+        sc["not_checked"] = [{"path": "p" + evil, "reason": "r" + evil}]
+        md = report.render(report.merge(sc, [verdict("id" + evil)]), "t")
+        self.assertNotIn("\n## Injected", md)
+        lines = md.splitlines()
+        self.assertEqual([l for l in lines if l.startswith("</details>")], ["</details>"])
+        self.assertEqual([l for l in lines if l.startswith("<details>")].__len__(), 1)
+        self.assertEqual([l for l in lines if l.startswith("#")].__len__(), 5)
+        self.assertTrue(md.startswith("# Injection preflight: `"))
+        self.assertEqual(md.splitlines()[0].count("\n"), 0)
+
+
 class RenderTests(unittest.TestCase):
     def test_render(self):
         sc = scan([finding()])
         sc["agent_config"] = [{"file": ".mcp.json", "line": 1, "type": "mcp", "detail": "d", "danger": []}]
         md = report.render(report.merge(sc, None), "2026-12-20T10:00:00Z")
-        for s in ("# Injection preflight: myrepo", "## Findings", "## Agent config this repo ships",
+        for s in ("# Injection preflight: `myrepo`", "## Findings", "## Agent config this repo ships",
                   "## What was checked", "## What was not checked", "git history: not scanned",
                   "Tier 1 (instruction surfaces): 2 files", "Reviewed and judged harmless (0)",
                   "analyst ran: no", "gitignore applied: yes", "clean", "n/a"):

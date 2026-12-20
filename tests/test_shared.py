@@ -40,7 +40,10 @@ class SharedTest(unittest.TestCase):
         self.assertIn("Nothing was skipped.", not_checked_section([]))
         out = not_checked_section([{"path": "x.bin", "reason": "binary"}])
         self.assertIn("## What was not checked", out)
-        self.assertIn("- x.bin: binary", out)
+        self.assertIn("- `x.bin`: `binary`", out)
+        evil = not_checked_section([{"path": "a\n## Injected</details>", "reason": "r\n# H"}])
+        self.assertEqual(len(evil.strip().splitlines()), 3)
+        self.assertNotIn("\n## Injected", evil)
 
     def test_match_expected(self):
         f = [{"rule": "IPI-01", "file": "a.md", "line": 3, "confidence": "LIKELY"}]
