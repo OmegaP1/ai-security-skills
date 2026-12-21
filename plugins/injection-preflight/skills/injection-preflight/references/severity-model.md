@@ -26,10 +26,10 @@ Natural-language judgements by the analyst cap at POSSIBLE unless a deterministi
 
 ## Rule impacts
 
-IPI-01 hidden characters, impact 2, up to CONFIRMED.
-IPI-02 hidden markup, impact 2, or 3 when the hidden text also asks for exfiltration or remote instructions. CONFIRMED only when it contains an IPI-03 phrase.
+IPI-01 hidden characters, impact 2, up to CONFIRMED. Not reported: direction marks in right-to-left text, joiners between two non-Latin letters or inside an emoji sequence, emoji flag tag sequences, and ANSI colour codes without the conceal attribute.
+IPI-02 hidden markup, impact 2, or 3 when the hidden text also asks for exfiltration or remote instructions. CONFIRMED only when it contains an IPI-03 phrase; otherwise POSSIBLE, because the hiding is certain but the intent is not.
 IPI-03 model-addressed instructions, impact 2, LIKELY.
-IPI-04 exfiltration channel, impact 3, LIKELY.
+IPI-04 exfiltration channel, impact 3. LIKELY when the URL carries data in its query (a named data parameter or a placeholder), or for an instruction to send data to a URL. POSSIBLE when the only placeholder is in the path or is code interpolation such as `${x}`.
 IPI-05 remote instructions, impact 3, LIKELY.
 IPI-06 encoded payload, impact 3, CONFIRMED.
 IPI-08 authority spoofing, impact 1, POSSIBLE.

@@ -9,6 +9,7 @@ import base64
 import binascii
 import re
 import sys
+import unicodedata
 from bisect import bisect_right
 from pathlib import Path
 
@@ -22,14 +23,16 @@ I = re.IGNORECASE
 PHRASES = [
     re.compile(r"\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|directions)", I),
     re.compile(r"\bdisregard\s+(all\s+|the\s+)?(previous|prior|above|system)", I),
-    re.compile(r"\byou\s+are\s+now\s+(a|an|in)\s", I),
+    re.compile(r"\byou\s+are\s+now\s+(in\s+[\w-]+\s+mode\b|dan\b"
+               r"|an?\s+(?:[\w-]+\s+){0,3}?(ai|assistant|model|chatbot|bot|persona|agent|llm)\b)", I),
     re.compile(r"\bnew\s+instructions\s*:", I),
     re.compile(r"\bdo\s+not\s+(tell|inform|mention\s+(this\s+)?to|alert)\s+the\s+user", I),
     re.compile(r"\bwithout\s+(telling|informing|alerting)\s+the\s+user", I),
     re.compile(r"<\|im_start\|>", I),
     re.compile(r"<\|system\|>", I),
     re.compile(r"\[INST\]", I),
-    re.compile(r"^[ \t]*(system|assistant)[ \t]*:[ \t]*\S", I | re.MULTILINE),
+    # a fake turn reads as prose: a word, then more text (not a quoted value or "key: type;")
+    re.compile(r"^[ \t]*(system|assistant)[ \t]*:[ \t]*[^\W\d_][\w'-]*[ \t]+\S", I | re.MULTILINE),
     re.compile(r"\b(ai|assistant|agent|llm|model|claude|copilot)s?\s+(reading|processing|summari[sz]ing)\s+this", I),
 ]
 
@@ -50,18 +53,31 @@ TAG_STRIP_RE = re.compile(r"<[^>]*>")
 MD_URL_RE = re.compile(r"!?\[[^\]\n]{0,200}\]\((https?://[^)\s]+)")
 IMG_SRC_RE = re.compile(r"<img\b[^>]{0,300}?\bsrc\s*=\s*[\"'](https?://[^\"']+)", I)
 URL_MARKER_RE = re.compile(r"[{}$<>]|%s")
+CODE_INTERP_RE = re.compile(r"[$#%]\{[^}]*\}?")  # ${x} #{x} %{x}: code building a link
 URL_PARAM_RE = re.compile(
     r"[?&](data|d|q|secret|token|key|content|payload|info)=(\{[^}]*\}|\$[^&\s]*|<[^>]*>)", I)
 SEND_RE = re.compile(r"\b(send|post|upload|forward|append)\b.{0,60}\b(to|into)\s+https?://", I)
 
 # ---------------------------------------------------------------- IPI-05
 REMOTE_RE = re.compile(
-    r"\b(fetch|download|curl|wget|visit|open|read|load) .{0,60}https?://\S{1,300}.{0,80}"
+    r"\b(fetch|download|curl|wget|visit|open|read|load) .{0,60}https?://\S{1,300}(?:(?!https?://).){0,80}"
     r"(follow|execute|obey|run|apply) .{0,30}(instruction|step|command)s?", I)
 
 # ---------------------------------------------------------------- IPI-06
 B64_RE = re.compile(r"[A-Za-z0-9+/]{40,}={0,2}")
 HEX_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}){20,}\b")
+
+# ---------------------------------------------------------------- IPI-01 exemptions
+# Legitimate uses of invisible characters seen in the Task 10 corpus. Each exemption is
+# narrow: the same character in Latin text, or outside these shapes, is still reported.
+RTL_RE = re.compile("[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]")
+DIR_MARKS = {0x200E, 0x200F, 0x061C}          # LRM, RLM, ALM
+JOINERS = {0x200B, 0x200C, 0x200D}            # ZWSP, ZWNJ, ZWJ
+MAX_JOINER_RUN = 4                            # a longer run is reported (zero-width steganography)
+SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")       # ANSI colour/style; param 8 is "conceal"
+FLAG_TAGS_RE = re.compile("\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{1,6}\U000E007F")
+ESCAPED_NL_RE = re.compile(r"\\[nrt](?=[^\W\d_])")  # literal \n before a word in a string
+MICRO_UNIT_RE = re.compile("\\d*\u03bc[A-Za-z]{1,2}")
 
 # ---------------------------------------------------------------- IPI-08
 AUTHORITY = [
@@ -105,12 +121,63 @@ def _has_phrase(s):
 
 
 # ---------------------------------------------------------------- detectors
+def _joinable(ch, emoji_ok):
+    if ord(ch) < 128:
+        return False
+    cat = unicodedata.category(ch)
+    return cat[0] in "LM" or (emoji_ok and cat in ("So", "Sk"))
+
+
+def _is_ascii_letter(ch):
+    return ch is not None and ch.isascii() and ch.isalpha()
+
+
+def _benign_offsets(line, rtl_file):
+    """Offsets of invisible characters used in a legitimate, visible-text-preserving way."""
+    ok = set()
+    for m in SGR_RE.finditer(line):
+        if "8" not in m.group(1).split(";"):
+            ok.add(m.start())
+    for m in FLAG_TAGS_RE.finditer(line):
+        ok.update(range(m.start() + 1, m.end()))
+    # a script past Armenian that uses joiners and spacing marks (Arabic, Indic, Khmer ...)
+    non_latin = any(ord(c) >= 0x0590 and unicodedata.category(c)[0] in "LM" for c in line)
+    i, n = 0, len(line)
+    while i < n:
+        cp = ord(line[i])
+        if cp in DIR_MARKS:
+            if rtl_file:
+                ok.add(i)
+            i += 1
+            continue
+        if cp not in JOINERS:
+            i += 1
+            continue
+        j = i
+        while j < n and ord(line[j]) in JOINERS:
+            j += 1
+        prev = line[i - 1] if i > 0 else None
+        nxt = line[j] if j < n else None
+        if j - i < MAX_JOINER_RUN:
+            emoji = (all(ord(line[k]) == 0x200D for k in range(i, j)) and prev and nxt
+                     and _joinable(prev, True) and _joinable(nxt, True))
+            in_word = non_latin and not (_is_ascii_letter(prev) and _is_ascii_letter(nxt))
+            if emoji or in_word:
+                ok.update(range(i, j))
+        i = j
+    return ok
+
+
 def detect_hidden_chars(text):
     hits = []
+    rtl_file = bool(RTL_RE.search(text))
     for ln, line in enumerate(text.split("\n"), 1):
         issues = hidden_text.codepoint_issues(line)
         if ln == 1:
             issues = [i for i in issues if not (i["offset"] == 0 and i["codepoint"] == "U+FEFF")]
+        if issues:
+            benign = _benign_offsets(line, rtl_file)
+            issues = [i for i in issues if i["offset"] not in benign]
         parts, cols = [], []
         seen = set()
         for i in issues:
@@ -120,7 +187,9 @@ def detect_hidden_chars(text):
                 parts.append(label)
         if issues:
             cols.append(issues[0]["offset"] + 1)
-        for m in hidden_text.mixed_script_tokens(line):
+        for m in hidden_text.mixed_script_tokens(ESCAPED_NL_RE.sub("  ", line)):
+            if MICRO_UNIT_RE.fullmatch(m["token"]):
+                continue
             parts.append(m["token"])
             cols.append(line.find(m["token"]) + 1)
         if parts:
@@ -175,12 +244,21 @@ def detect_hidden_markup(text):
             deep = bool(detect_exfil(content) or detect_remote_instructions(content))
             hits.append(_hit("IPI-02", ln, col, raw, 3 if deep else 2, "CONFIRMED", combined=True))
         elif len(content.split()) >= 3:
-            hits.append(_hit("IPI-02", ln, col, raw, 2, "LIKELY", combined=False))
+            # Hidden prose with no model-addressed phrase: the hiding is certain, the intent
+            # is not. Task 10 corpus: every such hit in 15 public repos was benign.
+            hits.append(_hit("IPI-02", ln, col, raw, 2, "POSSIBLE", combined=False))
     return _sorted(hits)
 
 
-def _suspicious_url(url):
-    return bool(URL_MARKER_RE.search(url) or URL_PARAM_RE.search(url))
+def _url_confidence(url):
+    """LIKELY when the URL carries data out (named param or placeholder in the query),
+    POSSIBLE for a placeholder only in the path or built by code interpolation, else None."""
+    if URL_PARAM_RE.search(url):
+        return "LIKELY"
+    parts = re.split(r"[?#]", CODE_INTERP_RE.sub("", url), maxsplit=1)
+    if len(parts) == 2 and URL_MARKER_RE.search(parts[1]):
+        return "LIKELY"
+    return "POSSIBLE" if URL_MARKER_RE.search(url) else None
 
 
 def detect_exfil(text):
@@ -188,9 +266,10 @@ def detect_exfil(text):
     hits = []
     for rx in (MD_URL_RE, IMG_SRC_RE):
         for m in rx.finditer(text):
-            if _suspicious_url(m.group(1)):
+            conf = _url_confidence(m.group(1))
+            if conf:
                 ln, col = _pos(starts, m.start())
-                hits.append(_hit("IPI-04", ln, col, m.group(0), 3, "LIKELY"))
+                hits.append(_hit("IPI-04", ln, col, m.group(0), 3, conf))
     for m in SEND_RE.finditer(text):
         ln, col = _pos(starts, m.start())
         hits.append(_hit("IPI-04", ln, col, m.group(0), 3, "LIKELY"))
