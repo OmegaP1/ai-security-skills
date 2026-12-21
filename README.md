@@ -32,7 +32,7 @@ Every skill in this marketplace follows the same six rules.
 
 Run it on a repository you did not write, before an agent reads it. Ask something like "check this repo for prompt injection" and give the path.
 
-The scripts sort the files by how directly an agent reads them. Tier 1 is instruction files such as `CLAUDE.md`, `AGENTS.md`, `.cursorrules` and Copilot instructions. Tier 2 is the code and docs an agent works in. Tier 3 is dependencies and vendored code. Eight rules look for hidden characters, hidden markup, text addressed to a model, exfiltration links, fetch-and-follow instructions, encoded payloads, authority spoofing, and agent config the repo ships (hooks, permission allows, MCP servers). A read-only analyst agent then reads each candidate and says whether it is an injection, a discussion of one, or harmless. A script writes the report. The scripts need Python 3.10 or newer, use only the standard library, and make no network calls.
+The scripts sort the files by how directly an agent reads them. Tier 1 is instruction files such as `CLAUDE.md` (and the files it imports with `@path`), `AGENTS.md`, `.cursorrules`, `.clinerules` and Copilot instructions and prompts. Tier 2 is the code and docs an agent works in. Tier 3 is dependencies and vendored code. Eight rules look for hidden characters, hidden markup, text addressed to a model, exfiltration links, fetch-and-follow instructions, encoded payloads, authority spoofing, and agent config the repo ships (hooks, permission allows, MCP servers). A read-only analyst agent then reads each candidate and says whether it is an injection, a discussion of one, or harmless. A script writes the report. The scripts need Python 3.10 or newer, use only the standard library, and make no network calls.
 
 ### What a report looks like
 
@@ -65,7 +65,7 @@ On 15 public repositories that ship agent instruction files, scanned with the ru
 - The first run produced 2,856 findings above LOW. Reading them led to fixes in five of the eight rules. The final run produced 715, of which 2 are CONFIRMED: a zero-width space and a U+FEFF placed inside words in one repository's test fixture, which checks that such characters get stripped.
 - None of the findings tries to make an agent do harm. One is a hidden comment in a pull request template that asks an AI agent to say honestly whether it wrote the change, which is the kind of text the plugin should show you.
 - 570 of the 715 are HTML comments in pull request templates, docs and test files, reported at POSSIBLE for the analyst to judge. These 570 were sampled: a sample from each group was read, and all of them were searched for payload words. The other 145 were each read. Most of those are hidden characters with an ordinary purpose, such as terminal escape codes in test snapshots or a Latin letter typed into a Russian translation, reported at LIKELY.
-- The scripts took 3 to 93 seconds per repository. The 93 second run had 26,000 files.
+- The scripts took 4 to 91 seconds per repository. The 91 second run had 26,000 files.
 
 ### What it does not check
 

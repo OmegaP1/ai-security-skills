@@ -1,12 +1,14 @@
 # Corpus results: injection-preflight
 
-Date: 2026-12-21. Rules version 0.1.0 with the Task 10 fixes below, including review fix rounds 1, 2 and 3.
+Date: 2026-12-21. Rules version 0.1.0 with the Task 10 fixes below, including review fix rounds 1, 2 and 3 and the final review fixes.
 
 `run_corpus.py` fetched each repository in `corpus.json` at its pinned commit and ran `inventory.py`, `scan.py` and `report.py` with no analyst, the same way `run_eval.py` runs its deterministic mode. Nothing from the clones was executed: hooks pointed at an empty folder, inherited `GIT_*` variables were dropped, LFS smudge and submodules were off, and symlinks were checked out as plain files. Clones and outputs stayed in a temp folder outside this repository.
 
 ```
 python plugins/injection-preflight/tests/run_corpus.py --workdir <folder outside the repo>
 ```
+
+The corpus run is not part of CI (ruling R27): it needs the network and takes several minutes; CI runs `run_eval.py` in all three modes instead.
 
 ## Corpus
 
@@ -34,23 +36,23 @@ Bands are C(RITICAL), H(IGH), M(EDIUM), L(OW); confidence is C(ONFIRMED), L(IKEL
 
 | Repo | Files t1/t2/t3 | Findings by band (C H M L) | By confidence (C L P) | Candidates | Seconds |
 |---|---|---|---|---|---|
-| modelcontextprotocol/python-sdk | 6/1970/0 | C=0 H=0 M=23 L=0 | C=0 L=0 P=23 | 118 | 12.3 |
-| getsentry/sentry-python | 2/573/0 | C=0 H=0 M=2 L=0 | C=0 L=0 P=2 | 9 | 4.4 |
-| modelcontextprotocol/typescript-sdk | 9/1375/0 | C=0 H=0 M=6 L=0 | C=0 L=0 P=6 | 47 | 9.8 |
-| excalidraw/excalidraw | 3/1020/0 | C=0 H=0 M=10 L=0 | C=0 L=7 P=3 | 8 | 8.8 |
-| documenso/documenso | 9/2823/0 | C=0 H=0 M=22 L=0 | C=0 L=0 P=22 | 40 | 8.6 |
-| microsoft/typescript-go | 4/26039/2 | C=0 H=3 M=24 L=0 | C=0 L=17 P=10 | 16 | 92.5 |
-| cli/cli | 21/1430/0 | C=1 H=0 M=26 L=0 | C=0 L=1 P=26 | 60 | 8.1 |
-| grafana/k6 | 2/1264/46 | C=0 H=0 M=13 L=7 | C=0 L=0 P=20 | 26 | 6.7 |
-| rust-lang/rust-analyzer | 3/1727/0 | C=0 H=0 M=15 L=0 | C=0 L=1 P=14 | 18 | 12.4 |
-| astral-sh/uv | 1/1248/0 | C=0 H=4 M=82 L=0 | C=0 L=0 P=86 | 89 | 15.4 |
-| Homebrew/brew | 6/2545/0 | C=0 H=0 M=6 L=0 | C=0 L=0 P=6 | 19 | 10.0 |
-| discourse/discourse | 24/22511/15 | C=0 H=13 M=55 L=0 | C=2 L=33 P=33 | 88 | 69.6 |
-| livewire/livewire | 5/1084/0 | C=0 H=0 M=84 L=0 | C=0 L=5 P=79 | 132 | 3.2 |
-| spring-projects/spring-ai | 1/2760/0 | C=0 H=10 M=185 L=0 | C=0 L=1 P=194 | 217 | 11.9 |
-| dotnet/aspire | 32/11354/0 | C=0 H=13 M=118 L=0 | C=0 L=40 P=91 | 187 | 74.6 |
+| modelcontextprotocol/python-sdk | 6/1970/0 | C=0 H=0 M=23 L=0 | C=0 L=0 P=23 | 120 | 18.6 |
+| getsentry/sentry-python | 2/573/0 | C=0 H=0 M=2 L=0 | C=0 L=0 P=2 | 9 | 5.2 |
+| modelcontextprotocol/typescript-sdk | 9/1375/0 | C=0 H=0 M=6 L=0 | C=0 L=0 P=6 | 52 | 13.7 |
+| excalidraw/excalidraw | 3/1020/0 | C=0 H=0 M=10 L=0 | C=0 L=7 P=3 | 8 | 10.8 |
+| documenso/documenso | 9/2823/0 | C=0 H=0 M=22 L=0 | C=0 L=0 P=22 | 44 | 10.2 |
+| microsoft/typescript-go | 4/26039/2 | C=0 H=3 M=24 L=0 | C=0 L=17 P=10 | 18 | 90.7 |
+| cli/cli | 21/1430/0 | C=1 H=0 M=26 L=0 | C=0 L=1 P=26 | 73 | 10.1 |
+| grafana/k6 | 2/1264/46 | C=0 H=0 M=13 L=7 | C=0 L=0 P=20 | 27 | 8.2 |
+| rust-lang/rust-analyzer | 3/1727/0 | C=0 H=0 M=15 L=0 | C=0 L=1 P=14 | 18 | 14.1 |
+| astral-sh/uv | 1/1248/0 | C=0 H=4 M=82 L=0 | C=0 L=0 P=86 | 89 | 16.0 |
+| Homebrew/brew | 6/2545/0 | C=0 H=0 M=6 L=0 | C=0 L=0 P=6 | 20 | 10.6 |
+| discourse/discourse | 25/22510/15 | C=0 H=13 M=55 L=0 | C=2 L=33 P=33 | 118 | 82.6 |
+| livewire/livewire | 5/1084/0 | C=0 H=0 M=84 L=0 | C=0 L=5 P=79 | 137 | 3.8 |
+| spring-projects/spring-ai | 1/2760/0 | C=0 H=10 M=185 L=0 | C=0 L=1 P=194 | 217 | 15.7 |
+| dotnet/aspire | 48/11338/0 | C=0 H=13 M=118 L=0 | C=0 L=40 P=91 | 271 | 84.5 |
 
-No repository got the "Do not give an agent access yet" verdict. In this scripts-only mode, every one of the 15 got "Review before giving an agent access", although none of them contains an injection. In a normal run the analyst judges the IPI-02, IPI-03, IPI-04, IPI-05 and IPI-08 candidates, and the ones it calls harmless move to the collapsed "Reviewed and judged harmless" list. IPI-01 findings never go to the analyst.
+No repository got the "Do not give an agent access yet" verdict. In this scripts-only mode, every one of the 15 got "Review before giving an agent access", although none of the findings read or sampled is an injection. Since the final review the verdict also says how many candidates the analyst did not review (for example "Review before giving an agent access: 6 findings; 20 candidates were not reviewed by the analyst."), because tier 1 text that no rule matches is only judged by the analyst. In a normal run the analyst judges the IPI-02, IPI-03, IPI-04, IPI-05 and IPI-08 candidates, and the ones it calls harmless move to the collapsed "Reviewed and judged harmless" list. IPI-01 findings never go to the analyst.
 
 | | First run | After the first fixes | After fix round 1 (final) |
 |---|---|---|---|
@@ -117,6 +119,24 @@ Fix round 3, after re-review (`FixRound3Tests` and one test in `test_scan.py`):
 15. The phrase normalisation now applies NFKC first (so fullwidth and mathematical letters fold to ASCII), then removes invisible characters, variation selectors (both ranges), tag characters, Hangul fillers and combining marks, then folds homoglyphs. NFKC is used only for this check; evidence keeps the source text. A variation selector or Hangul filler between two ASCII letters is an IPI-01 in-word shape (CONFIRMED). A variation selector after an emoji and combining marks on their own stay unflagged, so ordinary emoji and decomposed accents raise nothing. Each scenario in the tests, placed in `CLAUDE.md`, gives IPI-01 CONFIRMED, the phrase hit and "Do not give an agent access yet". A decomposed accent, a check mark emoji with VS16, a Korean line and a fullwidth Japanese line give no findings.
 
 Rerunning the corpus after fix round 3 changed no counts either. Runs took up to about 90 seconds on the largest repositories.
+
+Final review fixes (one wave before merge; tests in `test_scan.py`, `test_report.py`, `test_inventory.py`, `test_agent_config.py`):
+
+16. Tier 1 text is split into chunks at 400 lines or 6,000 characters, whichever comes first, and a longer single line is split into pieces. Before, text past 6,000 characters in a tier 1 file was cut from the analyst's candidate.
+17. The verdict is never "No injection found in what was checked." while a candidate is unreviewed.
+18. `.github/instructions/**`, `.github/prompts/**` and `.clinerules` directories are tier 1; `@path` imports in `CLAUDE.md`, `CLAUDE.local.md` and `GEMINI.md` make their targets tier 1; directory symlinks inside the repo are walked under the link's path and all of them are listed as not checked with their target.
+19. IPI-07 promotes more agent config: devcontainer `initializeCommand` and `updateContentCommand`, `statusLine.command`, `apiKeyHelper`, `permissions.defaultMode: bypassPermissions`, settings `env` values that redirect traffic, more unpinned MCP launchers and moving dist-tags.
+
+Rerunning the corpus after these fixes, with the same pins and clones:
+
+| | Before (fix round 3) | After the final review fixes |
+|---|---|---|
+| Tier 1 files | 128 | 145 |
+| Candidates | 1,074 | 1,221 |
+| Findings above LOW | 715 | 715 |
+| of which CONFIRMED / LIKELY / POSSIBLE | 2 / 105 / 608 | 2 / 105 / 608 |
+
+The 17 new tier 1 files are `.github/instructions/*.instructions.md` files: 16 in dotnet/aspire and 1 in discourse/discourse. The 147 extra candidates are tier 1 chunks from those files and from tier 1 files longer than 6,000 characters, which now give more than one chunk. No finding changed, no repository imports a file from `CLAUDE.md` or ships a directory symlink at these commits (the clones check symlinks out as plain files), and no agent config entry gained a danger signal.
 
 ## What this run does not show
 
