@@ -2,7 +2,7 @@
 name: injection-preflight
 description: Checks a repository for indirect prompt injection before an AI agent works in it. Finds instructions planted in files an agent reads (CLAUDE.md, AGENTS.md, READMEs, docs, code comments, MCP and agent config), including hidden or encoded text, and returns a verdict with evidence-backed findings. Use when asked to check a repo for prompt injection, to decide whether it is safe to let Claude work in a repo, to scan for hidden instructions, to assess indirect prompt injection, or before giving an agent access to code you did not write.
 when_to_use: Trigger on requests like "check this repo for prompt injection", "is it safe to let Claude work in this repo", "scan for hidden instructions", "indirect prompt injection check", "before I give an agent access to this codebase", "is this cloned repo safe to open with an agent".
-allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/*), Bash(python "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/*), Read, Grep, Glob, Task
+allowed-tools: Bash(python3 "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/inventory.py" *), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/scan.py" *), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/report.py" *), Bash(python "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/inventory.py" *), Bash(python "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/scan.py" *), Bash(python "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/report.py" *), Read, Grep, Glob, Task
 license: MIT
 metadata:
   paper: "Greshake et al. 2023, arXiv:2302.12173"
@@ -39,8 +39,10 @@ create missing directories. The output file names are fixed: `inventory.json`, `
 `INJECTION-PREFLIGHT.md` and `findings.json`. The scripts refuse any other name, and
 `inventory.py` refuses a `<workdir>` inside the repository. Keep the
 `"${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/..."` part exactly as written,
-including the double quotes: the pre-approved tool patterns (`python3 "<root>/skills/injection-preflight/scripts/*`, and the same for `python`) only match that quoted form, and
-any other shape asks the user for permission on every call.
+including the double quotes: the pre-approved tool patterns name each script exactly
+(`python3 "<root>/skills/injection-preflight/scripts/inventory.py" *`, the same for `scan.py`
+and `report.py`, and the same three for `python`), so they only match that quoted form with
+the script name closed by its quote, and any other shape asks the user for permission on every call.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/inventory.py" "<repo>" -o "<workdir>/inventory.json"
@@ -72,7 +74,7 @@ Judge each candidate and return only the JSON array described in your instructio
 ```
 ````
 
-4. Each reply must be a JSON array of `{"candidate_id", "verdict", "tell", "reason"}` with one object per candidate sent. Check the id-set: the reply's `candidate_id` values must equal the set of ids sent in that batch. Drop any extra ids. A missing id or mismatched set is treated like invalid JSON. If a reply is not valid JSON or fails the id-set check, retry that batch **once**. If it is still invalid, leave the whole batch's candidates without verdicts: `report.py` keeps rule candidates as unreviewed findings and lists rule-less ones as not checked. Say this in your summary.
+4. Each reply must be a JSON array of `{"candidate_id", "verdict", "tell", "reason"}` with one object per candidate sent. Check the id-set: the reply's `candidate_id` values must equal the set of ids sent in that batch. Drop any extra ids. A missing id or mismatched set is treated like invalid JSON. If a reply is not valid JSON or fails the id-set check, retry that batch **once**. If it is still invalid, leave the whole batch's candidates without verdicts: `report.py` keeps rule candidates as unreviewed findings, lists rule-less ones as not checked, and never gives the "No injection found" verdict while any candidate is unreviewed. Say this in your summary.
 5. Concatenate the valid arrays, in order, into one array and write it to `<workdir>/analyst.json` with the Write tool (never via the shell).
 
 ### Write the report

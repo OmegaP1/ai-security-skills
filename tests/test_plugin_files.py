@@ -61,9 +61,15 @@ class PluginFilesTest(unittest.TestCase):
         allowed = front(SKILL)["allowed-tools"]
         pats = re.findall(r"Bash\((.*?)\)(?:,|$)", allowed)
         self.assertEqual(pats, [
-            'python3 "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/*',
-            'python "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/*',
+            '%s "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/%s" *' % (py, script)
+            for py in ("python3", "python") for script in ("inventory.py", "scan.py", "report.py")
         ])
+        for py in ("python3", "python"):
+            for bad in ('%s "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/../../../x.py"',
+                        '%s "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/../../evil/inventory.py" a',
+                        '%s "${CLAUDE_PLUGIN_ROOT}/skills/injection-preflight/scripts/other.py" a'):
+                line = bad % py
+                self.assertFalse(any(fnmatch.fnmatchcase(line, p.replace("[", "[[]")) for p in pats), line)
         blocks = re.findall(r"```bash\n(.*?)```", t, re.S)
         self.assertTrue(blocks)
         cmds = 0
