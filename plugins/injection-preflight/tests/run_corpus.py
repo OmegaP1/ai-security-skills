@@ -34,7 +34,10 @@ CONFS = ("CONFIRMED", "LIKELY", "POSSIBLE")
 
 
 def _git(args, cwd, hooks_dir):
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1")
+    # Drop every inherited GIT_* variable (GIT_DIR, GIT_WORK_TREE, GIT_CONFIG_*, ...) so git
+    # can only act on the clone folder it is run in, never on this worktree.
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1")
     cmd = ["git", "-c", "core.hooksPath=" + str(hooks_dir), "-c", "core.symlinks=false", "-c", "core.longpaths=true",
            "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false",
            "-c", "protocol.file.allow=never", "-c", "submodule.recurse=false"] + args
