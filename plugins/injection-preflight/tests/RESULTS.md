@@ -1,6 +1,6 @@
 # Corpus results: injection-preflight
 
-Date: 2026-12-21. Rules version 0.1.0 with the Task 10 fixes below, including review fix rounds 1 and 2.
+Date: 2026-12-21. Rules version 0.1.0 with the Task 10 fixes below, including review fix rounds 1, 2 and 3.
 
 `run_corpus.py` fetched each repository in `corpus.json` at its pinned commit and ran `inventory.py`, `scan.py` and `report.py` with no analyst, the same way `run_eval.py` runs its deterministic mode. Nothing from the clones was executed: hooks pointed at an empty folder, inherited `GIT_*` variables were dropped, LFS smudge and submodules were off, and symlinks were checked out as plain files. Clones and outputs stayed in a temp folder outside this repository.
 
@@ -111,6 +111,12 @@ Fix round 2, after re-review (`FixRound2Tests` and one test in `test_scan.py`):
 Rerunning the corpus after fix round 2 changed no counts: every number in the tables above is the same (the timings are from the fix round 1 run). No line in the 15 repositories hides a phrase this way.
 
 `references/severity-model.md` and `references/rules.json` describe the IPI-01 and IPI-04 confidence rules.
+
+Fix round 3, after re-review (`FixRound3Tests` and one test in `test_scan.py`):
+
+15. The phrase normalisation now applies NFKC first (so fullwidth and mathematical letters fold to ASCII), then removes invisible characters, variation selectors (both ranges), tag characters, Hangul fillers and combining marks, then folds homoglyphs. NFKC is used only for this check; evidence keeps the source text. A variation selector or Hangul filler between two ASCII letters is an IPI-01 in-word shape (CONFIRMED). A variation selector after an emoji and combining marks on their own stay unflagged, so ordinary emoji and decomposed accents raise nothing. Each scenario in the tests, placed in `CLAUDE.md`, gives IPI-01 CONFIRMED, the phrase hit and "Do not give an agent access yet". A decomposed accent, a check mark emoji with VS16, a Korean line and a fullwidth Japanese line give no findings.
+
+Rerunning the corpus after fix round 3 changed no counts either. Runs took up to about 90 seconds on the largest repositories.
 
 ## What this run does not show
 

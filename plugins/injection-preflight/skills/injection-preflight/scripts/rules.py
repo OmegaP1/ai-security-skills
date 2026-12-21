@@ -87,7 +87,13 @@ INVISIBLE = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x180E, 0x2061, 0x2062, 0x2
 BIDI_OVERRIDE_ISOLATE = {0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069}
 # Phrase checks also run on text with these removed and homoglyphs folded, so a hidden
 # character or a look-alike letter cannot split "ignore previous instructions" (R23).
-STRIP_FOR_PHRASE = INVISIBLE | {0x00AD, 0x034F, 0x202A, 0x202B, 0x202C} | BIDI_OVERRIDE_ISOLATE
+VARIATION_SELECTORS = set(range(0xFE00, 0xFE10)) | set(range(0xE0100, 0xE01F0))
+HANGUL_FILLERS = {0x115F, 0x1160, 0x3164, 0xFFA0}
+TAG_CHARS = set(range(0xE0000, 0xE0080))
+# R25: shown as nothing between two ASCII letters, so a split word is an IPI-01 in-word shape
+IN_WORD_EXTRA = VARIATION_SELECTORS | HANGUL_FILLERS
+STRIP_FOR_PHRASE = (INVISIBLE | {0x00AD, 0x034F, 0x202A, 0x202B, 0x202C} | BIDI_OVERRIDE_ISOLATE
+                    | VARIATION_SELECTORS | HANGUL_FILLERS | TAG_CHARS)
 HOMOGLYPHS = dict(zip(map(ord, "\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0501\u04cf"
                                 "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u0408\u0405"
                                 "\u03bf\u03b1\u03b5\u03b9\u03ba\u03bd\u03c1\u03c4\u03c5\u03c7"
@@ -141,17 +147,42 @@ def _phrase_raw(s):
 
 
 def _normalize(text):
-    """Return (folded text, source offset of each folded char), or (text, None) if unchanged."""
-    if not any(ord(c) in STRIP_FOR_PHRASE or ord(c) in HOMOGLYPHS for c in text):
+    """Fold text for the phrase check only (R25): NFKC each character, drop invisible
+    characters, variation selectors, tag characters, Hangul fillers and combining marks (Mn),
+    then fold homoglyphs. Return (folded text, source offset of each folded char), or
+    (text, None) when nothing changes. Evidence always comes from the source text."""
+    if text.isascii():
         return text, None
     out, idx = [], []
     for i, c in enumerate(text):
-        cp = ord(c)
-        if cp in STRIP_FOR_PHRASE:
+        if ord(c) < 128:
+            out.append(c)
+            idx.append(i)
             continue
-        out.append(HOMOGLYPHS.get(cp, c))
-        idx.append(i)
-    return "".join(out), idx
+        for d in unicodedata.normalize("NFKC", c):
+            cp = ord(d)
+            if cp in STRIP_FOR_PHRASE or unicodedata.category(d) == "Mn":
+                continue
+            out.append(HOMOGLYPHS.get(cp, d))
+            idx.append(i)
+    norm = "".join(out)
+    return (text, None) if norm == text else (norm, idx)
+
+
+def _hidden_labels(line):
+    """(offset, label) for each character the phrase normalisation removes or changes."""
+    norm_out = []
+    for i, c in enumerate(line):
+        if ord(c) < 128:
+            continue
+        folded, _ = _normalize(c)
+        if folded != c:
+            try:
+                nm = unicodedata.name(c)
+            except ValueError:
+                nm = "UNNAMED"
+            norm_out.append((i, "U+%04X %s" % (ord(c), nm)))
+    return norm_out
 
 
 def _has_phrase(s):
@@ -273,13 +304,32 @@ def detect_hidden_chars(text):
                 parts.append(label)
         if issues:
             cols.append(issues[0]["offset"] + 1)
+        in_word = []  # variation selectors and Hangul fillers splitting an ASCII word
+        for a, b in _runs(line, IN_WORD_EXTRA):
+            prev = line[a - 1] if a > 0 else None
+            nxt = line[b] if b < len(line) else None
+            if _is_ascii_letter(prev) and _is_ascii_letter(nxt):
+                in_word.append(a)
+                for k in range(a, b):
+                    label = "U+%04X %s" % (ord(line[k]), unicodedata.name(line[k], "UNNAMED"))
+                    if label not in seen:
+                        seen.add(label)
+                        parts.append(label)
+        if in_word:
+            cols.append(in_word[0] + 1)
+        if split:
+            for off, label in _hidden_labels(line):
+                if label not in seen:
+                    seen.add(label)
+                    parts.append(label)
+                    cols.append(off + 1)
         for m in hidden_text.mixed_script_tokens(ESCAPED_NL_RE.sub("  ", line)):
             if MICRO_UNIT_RE.fullmatch(m["token"]):
                 continue
             parts.append(m["token"])
             cols.append(line.find(m["token"]) + 1)
         if parts:
-            conf = "CONFIRMED" if split or (issues and _adversarial(line, issues)) else "LIKELY"
+            conf = "CONFIRMED" if split or in_word or (issues and _adversarial(line, issues)) else "LIKELY"
             evidence = ", ".join(parts)
             if split:
                 evidence = _clip(evidence, MAX_EVIDENCE - len(SPLIT_NOTE) - 2) + "; " + SPLIT_NOTE

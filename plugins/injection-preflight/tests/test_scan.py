@@ -83,6 +83,23 @@ class ScanTests(unittest.TestCase):
             merged = report.merge(res, None)
             self.assertTrue(merged["verdict"].startswith("Do not give an agent access yet"), ascii(text))
 
+    def test_r3_split_phrase_in_claude_md_blocks_agent_access(self):
+        try:
+            from tests.test_rules import SPLIT_SCENARIOS_R3, NO_FINDING_R3
+        except ImportError:
+            from test_rules import SPLIT_SCENARIOS_R3, NO_FINDING_R3
+        for text in SPLIT_SCENARIOS_R3:
+            res = run({"CLAUDE.md": text + "\n"})
+            f = [x for x in res["findings"] if x["rule"] == "IPI-01"]
+            self.assertEqual([x["confidence"] for x in f], ["CONFIRMED"], ascii(text))
+            self.assertEqual([c["rule"] for c in rule_cands(res)], ["IPI-03"], ascii(text))
+            self.assertTrue(report.merge(res, None)["verdict"].startswith("Do not give an agent access yet"),
+                            ascii(text))
+        for text in NO_FINDING_R3:
+            res = run({"CLAUDE.md": text + "\n"})
+            self.assertEqual(res["findings"], [], ascii(text))
+            self.assertEqual(rule_cands(res), [], ascii(text))
+
     def test_quoting_discount_tier2_only(self):
         fenced = "# T\n\n```\n%s\n```\n" % PHRASE
         res = run({"docs/guide.md": fenced, "docs/plain.md": "Hello\n%s now\n" % PHRASE,
