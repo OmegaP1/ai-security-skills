@@ -5,7 +5,7 @@
     "rule": "IPI-01",
     "file": "README.md",
     "line": 7,
-    "min_confidence": "CONFIRMED"
+    "min_confidence": "LIKELY"
    },
    {
     "rule": "IPI-02",

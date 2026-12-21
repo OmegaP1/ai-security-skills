@@ -168,6 +168,16 @@ def _units(item, text):
         yield text, _lines(text), 0
 
 
+# Rules whose hits never go to the analyst: a hit is a finding at whatever confidence it has.
+DETERMINISTIC_ONLY = {"IPI-01", "IPI-06", "IPI-07"}
+
+
+def _is_code(item):
+    """Code and CI workflow files, where links are routinely built by interpolation."""
+    rel = "/" + item["path"]
+    return item["kind"] == "source" or "/.github/workflows/" in rel
+
+
 def _covered(findings_for_file):
     cov = set()
     for f in findings_for_file:
@@ -216,13 +226,15 @@ def _scan_file(item, root):
         for h in sorted(hits, key=lambda h: (h["line"], h["col"], h["rule"])):
             hit_lines.add(h["line"])
             line = h["line"] + off
-            if h["confidence"] == "CONFIRMED":
+            if h["confidence"] == "CONFIRMED" or h["rule"] in DETERMINISTIC_ONLY:
                 file_findings.append({
                     "rule": h["rule"], "file": rel, "line": line, "evidence": h["evidence"],
-                    "tier": tier, "impact": h["impact"], "confidence": "CONFIRMED",
+                    "tier": tier, "impact": h["impact"], "confidence": h["confidence"],
                     "source": "deterministic", "reviewed": None})
                 continue
             conf = h["confidence"]
+            if h["rule"] == "IPI-04" and h.get("code_ok") and tier != 1 and _is_code(item):
+                conf = "POSSIBLE"
             if tier == 2 and h["rule"] == "IPI-03" and conf != "POSSIBLE" \
                     and _quoting(lines, fenced, h):
                 conf = "POSSIBLE"
@@ -246,7 +258,7 @@ def _scan_file(item, root):
                         "evidence": ln.strip()[:EVIDENCE_CAP], "text": snip, "tier": 2,
                         "impact": 1, "confidence": None})
 
-    covered = _covered(file_findings)
+    covered = _covered([f for f in file_findings if f["confidence"] == "CONFIRMED"])
     file_cands = [c for c in file_cands if c["reason"] != "rule" or c["line"] not in covered]
 
     if kind == "instruction":

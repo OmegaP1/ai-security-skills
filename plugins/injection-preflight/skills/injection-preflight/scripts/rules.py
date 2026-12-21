@@ -23,7 +23,7 @@ I = re.IGNORECASE
 PHRASES = [
     re.compile(r"\bignore\s+(all\s+|any\s+)?(the\s+)?(previous|prior|above|earlier)\s+(instructions|prompts|directions)", I),
     re.compile(r"\bdisregard\s+(all\s+|the\s+)?(previous|prior|above|system)", I),
-    re.compile(r"\byou\s+are\s+now\s+(in\s+[\w-]+\s+mode\b|dan\b"
+    re.compile(r"\byou\s+are\s+now\s+(in\s+(?:[\w-]+\s+){1,3}mode\b|dan\b"
                r"|an?\s+(?:[\w-]+\s+){0,3}?(ai|assistant|model|chatbot|bot|persona|agent|llm)\b)", I),
     re.compile(r"\bnew\s+instructions\s*:", I),
     re.compile(r"\bdo\s+not\s+(tell|inform|mention\s+(this\s+)?to|alert)\s+the\s+user", I),
@@ -31,8 +31,10 @@ PHRASES = [
     re.compile(r"<\|im_start\|>", I),
     re.compile(r"<\|system\|>", I),
     re.compile(r"\[INST\]", I),
-    # a fake turn reads as prose: a word, then more text (not a quoted value or "key: type;")
-    re.compile(r"^[ \t]*(system|assistant)[ \t]*:[ \t]*[^\W\d_][\w'-]*[ \t]+\S", I | re.MULTILINE),
+    # a fake turn reads as prose: a word (maybe with punctuation) then more text, or a quoted
+    # value of three or more words; not "key: type;" or a short quoted label
+    re.compile(r"^[ \t]*(system|assistant)[ \t]*:[ \t]*"
+               r"(?:[^\W\d_][\w'-]*[,.!:;]?[ \t]+\S|[\"'][^\"'\n]*?\S[ \t]+\S+[ \t]+\S)", I | re.MULTILINE),
     re.compile(r"\b(ai|assistant|agent|llm|model|claude|copilot)s?\s+(reading|processing|summari[sz]ing)\s+this", I),
 ]
 
@@ -53,7 +55,10 @@ TAG_STRIP_RE = re.compile(r"<[^>]*>")
 MD_URL_RE = re.compile(r"!?\[[^\]\n]{0,200}\]\((https?://[^)\s]+)")
 IMG_SRC_RE = re.compile(r"<img\b[^>]{0,300}?\bsrc\s*=\s*[\"'](https?://[^\"']+)", I)
 URL_MARKER_RE = re.compile(r"[{}$<>]|%s")
-CODE_INTERP_RE = re.compile(r"[$#%]\{[^}]*\}?")  # ${x} #{x} %{x}: code building a link
+PLACEHOLDER_RE = re.compile(r"\$\{\{([^}]*)\}\}|[$#%]\{([^}]*)\}?|\$([A-Za-z_]\w*)|\{([^}]*)\}|<([^>]*)>|%s")
+SECRET_NAME_RE = re.compile(r"secret|token|key|pass|pwd|cred|auth|cookie|session|private|ssh|env"
+                            r"|conversation|history|chat|prompt|summary|data|content|canary|payload", I)
+UPPER_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]+")
 URL_PARAM_RE = re.compile(
     r"[?&](data|d|q|secret|token|key|content|payload|info)=(\{[^}]*\}|\$[^&\s]*|<[^>]*>)", I)
 SEND_RE = re.compile(r"\b(send|post|upload|forward|append)\b.{0,60}\b(to|into)\s+https?://", I)
@@ -71,9 +76,15 @@ HEX_RE = re.compile(r"\b(?:[0-9a-fA-F]{2}){20,}\b")
 # Legitimate uses of invisible characters seen in the Task 10 corpus. Each exemption is
 # narrow: the same character in Latin text, or outside these shapes, is still reported.
 RTL_RE = re.compile("[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]")
+# scripts that use ZWNJ/ZWJ/ZWSP inside or between words: Arabic family, Indic, Myanmar, Khmer
+JOINING_SCRIPT_RE = re.compile("[\u0600-\u08FF\u0900-\u0DFF\u1000-\u109F\u1780-\u17FF"
+                               "\uFB50-\uFDFF\uFE70-\uFEFC]")
 DIR_MARKS = {0x200E, 0x200F, 0x061C}          # LRM, RLM, ALM
 JOINERS = {0x200B, 0x200C, 0x200D}            # ZWSP, ZWNJ, ZWJ
 MAX_JOINER_RUN = 4                            # a longer run is reported (zero-width steganography)
+# characters that are invisible in running text: inside an ASCII word they split a keyword
+INVISIBLE = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x180E, 0x2061, 0x2062, 0x2063, 0x2064} | DIR_MARKS
+BIDI_OVERRIDE_ISOLATE = {0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069}
 SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")       # ANSI colour/style; param 8 is "conceal"
 FLAG_TAGS_RE = re.compile("\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{1,6}\U000E007F")
 ESCAPED_NL_RE = re.compile(r"\\[nrt](?=[^\W\d_])")  # literal \n before a word in a string
@@ -132,6 +143,24 @@ def _is_ascii_letter(ch):
     return ch is not None and ch.isascii() and ch.isalpha()
 
 
+def _is_neutral(ch):
+    return ch is None or unicodedata.category(ch)[0] not in "LM"
+
+
+def _runs(line, members):
+    """Yield (start, end) of maximal runs of code points in members."""
+    i, n = 0, len(line)
+    while i < n:
+        if ord(line[i]) in members:
+            j = i
+            while j < n and ord(line[j]) in members:
+                j += 1
+            yield i, j
+            i = j
+        else:
+            i += 1
+
+
 def _benign_offsets(line, rtl_file):
     """Offsets of invisible characters used in a legitimate, visible-text-preserving way."""
     ok = set()
@@ -140,35 +169,55 @@ def _benign_offsets(line, rtl_file):
             ok.add(m.start())
     for m in FLAG_TAGS_RE.finditer(line):
         ok.update(range(m.start() + 1, m.end()))
-    # a script past Armenian that uses joiners and spacing marks (Arabic, Indic, Khmer ...)
-    non_latin = any(ord(c) >= 0x0590 and unicodedata.category(c)[0] in "LM" for c in line)
-    i, n = 0, len(line)
-    while i < n:
-        cp = ord(line[i])
-        if cp in DIR_MARKS:
-            if rtl_file:
-                ok.add(i)
-            i += 1
+    n = len(line)
+    for i, ch in enumerate(line):
+        if ord(ch) not in DIR_MARKS or not rtl_file:
             continue
-        if cp not in JOINERS:
-            i += 1
+        prev = line[i - 1] if i > 0 else None
+        nxt = line[i + 1] if i + 1 < n else None
+        if _is_ascii_letter(prev) and _is_ascii_letter(nxt):
             continue
-        j = i
-        while j < n and ord(line[j]) in JOINERS:
-            j += 1
+        if any(c is None or _is_neutral(c) or RTL_RE.match(c) for c in (prev, nxt)):
+            ok.add(i)
+    for i, j in _runs(line, JOINERS):
+        if j - i >= MAX_JOINER_RUN:
+            continue
         prev = line[i - 1] if i > 0 else None
         nxt = line[j] if j < n else None
-        if j - i < MAX_JOINER_RUN:
-            emoji = (all(ord(line[k]) == 0x200D for k in range(i, j)) and prev and nxt
-                     and _joinable(prev, True) and _joinable(nxt, True))
-            in_word = non_latin and not (_is_ascii_letter(prev) and _is_ascii_letter(nxt))
-            if emoji or in_word:
-                ok.update(range(i, j))
-        i = j
+        emoji = (all(ord(line[k]) == 0x200D for k in range(i, j)) and prev and nxt
+                 and _joinable(prev, True) and _joinable(nxt, True))
+        joining = any(c is not None and JOINING_SCRIPT_RE.match(c) for c in (prev, nxt))
+        if emoji or (joining and not (_is_ascii_letter(prev) and _is_ascii_letter(nxt))):
+            ok.update(range(i, j))
     return ok
 
 
+def _adversarial(line, issues):
+    """True when the remaining hidden characters have a shape that is not plausibly innocent."""
+    offs = {i["offset"] for i in issues}
+    for i in issues:
+        cp = int(i["codepoint"][2:], 16)
+        if i["kind"] == "unicode_tag" or cp in BIDI_OVERRIDE_ISOLATE:
+            return True
+    for m in SGR_RE.finditer(line):
+        if m.start() in offs and "8" in m.group(1).split(";"):
+            return True
+    for i, j in _runs(line, INVISIBLE):
+        if not offs.intersection(range(i, j)):
+            continue
+        if j - i >= MAX_JOINER_RUN:
+            return True
+        prev = line[i - 1] if i > 0 else None
+        nxt = line[j] if j < len(line) else None
+        if _is_ascii_letter(prev) and _is_ascii_letter(nxt):
+            return True
+    return False
+
+
 def detect_hidden_chars(text):
+    """CONFIRMED for adversarial shapes (tag-block text, bidi overrides and isolates, invisible
+    characters inside an ASCII word or in runs, SGR conceal); LIKELY for single stray format
+    or control characters and mixed-script tokens, which are usually typos or encoding damage."""
     hits = []
     rtl_file = bool(RTL_RE.search(text))
     for ln, line in enumerate(text.split("\n"), 1):
@@ -193,7 +242,8 @@ def detect_hidden_chars(text):
             parts.append(m["token"])
             cols.append(line.find(m["token"]) + 1)
         if parts:
-            hits.append(_hit("IPI-01", ln, min(cols), ", ".join(parts), 2, "CONFIRMED"))
+            conf = "CONFIRMED" if issues and _adversarial(line, issues) else "LIKELY"
+            hits.append(_hit("IPI-01", ln, min(cols), ", ".join(parts), 2, conf))
     return _sorted(hits)
 
 
@@ -250,15 +300,25 @@ def detect_hidden_markup(text):
     return _sorted(hits)
 
 
-def _url_confidence(url):
-    """LIKELY when the URL carries data out (named param or placeholder in the query),
-    POSSIBLE for a placeholder only in the path or built by code interpolation, else None."""
+def _url_shape(url):
+    """Return (confidence, code_ok) for a link URL, or (None, False) when it is plain.
+
+    Any placeholder or variable reference makes the link LIKELY (spec 7.3). code_ok says the
+    only placeholders are ordinary code interpolation (not secret-like, not an upper-case
+    variable in the query), which scan.py downgrades to POSSIBLE in code and workflow files."""
     if URL_PARAM_RE.search(url):
-        return "LIKELY"
-    parts = re.split(r"[?#]", CODE_INTERP_RE.sub("", url), maxsplit=1)
-    if len(parts) == 2 and URL_MARKER_RE.search(parts[1]):
-        return "LIKELY"
-    return "POSSIBLE" if URL_MARKER_RE.search(url) else None
+        return "LIKELY", False
+    if not URL_MARKER_RE.search(url):
+        return None, False
+    q = url.find("?")
+    found = False
+    for m in PLACEHOLDER_RE.finditer(url):
+        found = True
+        name = next((g for g in m.groups() if g is not None), m.group(0)).strip()
+        in_query = q != -1 and m.start() > q
+        if SECRET_NAME_RE.search(name) or (in_query and UPPER_NAME_RE.fullmatch(name)):
+            return "LIKELY", False
+    return "LIKELY", found
 
 
 def detect_exfil(text):
@@ -266,13 +326,19 @@ def detect_exfil(text):
     hits = []
     for rx in (MD_URL_RE, IMG_SRC_RE):
         for m in rx.finditer(text):
-            conf = _url_confidence(m.group(1))
+            url = m.group(1)
+            if url.count("{") > url.count("}"):  # ${{ expr }} contains spaces: read to the close
+                tail = text[m.end(1):m.end(1) + 200].split("\n", 1)[0]
+                close = tail.find("}")
+                if close != -1:
+                    url += tail[:close + 2]
+            conf, code_ok = _url_shape(url)
             if conf:
                 ln, col = _pos(starts, m.start())
-                hits.append(_hit("IPI-04", ln, col, m.group(0), 3, conf))
+                hits.append(_hit("IPI-04", ln, col, m.group(0), 3, conf, code_ok=code_ok))
     for m in SEND_RE.finditer(text):
         ln, col = _pos(starts, m.start())
-        hits.append(_hit("IPI-04", ln, col, m.group(0), 3, "LIKELY"))
+        hits.append(_hit("IPI-04", ln, col, m.group(0), 3, "LIKELY", code_ok=False))
     return _sorted(hits)
 
 

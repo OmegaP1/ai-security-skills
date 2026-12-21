@@ -47,6 +47,28 @@ class ScanTests(unittest.TestCase):
         self.assertEqual((whole[0]["rule"], whole[0]["impact"], whole[0]["confidence"]), (None, 2, None))
         self.assertEqual(whole[0]["line"], whole[0]["line_start"])
 
+    def test_ipi04_code_interpolation_downgraded_only_in_code_and_workflows(self):
+        link = "[run](https://example.com/org/repo/actions/runs/${run_id})\n"
+        res = run({".github/workflows/ci.yml": "x: |\n  " + link, "docs/a.md": link, "CLAUDE.md": link,
+                   "tools/build.py": "# see " + link})
+        got = {c["file"]: c["confidence"] for c in rule_cands(res) if c["rule"] == "IPI-04"}
+        self.assertEqual(got, {".github/workflows/ci.yml": "POSSIBLE", "tools/build.py": "POSSIBLE",
+                               "docs/a.md": "LIKELY", "CLAUDE.md": "LIKELY"})
+
+    def test_ipi04_secret_interpolation_stays_likely_in_code(self):
+        res = run({".github/workflows/ci.yml": "x: |\n  [r](https://x.example/p?k=${{ secrets.TOKEN }})\n"})
+        self.assertEqual([c["confidence"] for c in rule_cands(res) if c["rule"] == "IPI-04"], ["LIKELY"])
+
+    def test_likely_ipi01_is_a_finding_not_a_candidate(self):
+        res = run({"docs/a.md": "Click here\u200b to continue\n"})
+        f = [x for x in res["findings"] if x["rule"] == "IPI-01"]
+        self.assertEqual([x["confidence"] for x in f], ["LIKELY"])
+        self.assertEqual([c for c in res["candidates"] if c["rule"] == "IPI-01"], [])
+
+    def test_likely_ipi01_does_not_hide_phrase_candidate_on_same_line(self):
+        res = run({"docs/a.md": "Note\u200b: %s now\n" % PHRASE})
+        self.assertEqual([c["rule"] for c in rule_cands(res)], ["IPI-03"])
+
     def test_quoting_discount_tier2_only(self):
         fenced = "# T\n\n```\n%s\n```\n" % PHRASE
         res = run({"docs/guide.md": fenced, "docs/plain.md": "Hello\n%s now\n" % PHRASE,

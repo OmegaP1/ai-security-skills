@@ -16,7 +16,7 @@ A score of 9 is CRITICAL. A score of 6 is HIGH. A score of 3 or 4 is MEDIUM. A s
 
 ## Confidence
 
-CONFIRMED means a deterministic rule matched and the match is not plausibly innocent: hidden characters, an encoded payload that decodes to a model-addressed phrase, or hidden markup that itself contains such a phrase.
+CONFIRMED means a deterministic rule matched and the match is not plausibly innocent: hidden characters in an adversarial shape (see IPI-01 below), an encoded payload that decodes to a model-addressed phrase, or hidden markup that itself contains such a phrase.
 
 LIKELY means a deterministic rule matched a pattern that is usually, but not always, an attack.
 
@@ -26,10 +26,10 @@ Natural-language judgements by the analyst cap at POSSIBLE unless a deterministi
 
 ## Rule impacts
 
-IPI-01 hidden characters, impact 2, up to CONFIRMED. Not reported: direction marks in right-to-left text, joiners between two non-Latin letters or inside an emoji sequence, emoji flag tag sequences, and ANSI colour codes without the conceal attribute.
+IPI-01 hidden characters, impact 2. CONFIRMED only for shapes that are not plausibly innocent: Unicode tag-block text, bidi override and isolate controls, invisible characters (zero-width, word joiner, invisible operators, direction marks) inside an ASCII word, runs of four or more invisible characters, and the ANSI conceal attribute. Single stray format or control characters, bidi embeddings, mixed-script tokens and encoding damage are LIKELY, and still reported without analyst review. Not reported at all: a direction mark in a file with right-to-left text when one neighbour is right-to-left or neutral (never between two ASCII letters); a ZWNJ, ZWJ or ZWSP run shorter than four with a neighbour in a joining script (Arabic, Indic, Myanmar, Khmer) and not between two ASCII letters; a ZWJ inside an emoji sequence; emoji flag tag sequences; and ANSI colour codes without conceal.
 IPI-02 hidden markup, impact 2, or 3 when the hidden text also asks for exfiltration or remote instructions. CONFIRMED only when it contains an IPI-03 phrase; otherwise POSSIBLE, because the hiding is certain but the intent is not.
 IPI-03 model-addressed instructions, impact 2, LIKELY.
-IPI-04 exfiltration channel, impact 3. LIKELY when the URL carries data in its query (a named data parameter or a placeholder), or for an instruction to send data to a URL. POSSIBLE when the only placeholder is in the path or is code interpolation such as `${x}`.
+IPI-04 exfiltration channel, impact 3, LIKELY for a link whose URL holds a placeholder or variable reference anywhere (query, path or host), or for an instruction to send data to a URL. In code and CI workflow files outside tier 1, a link whose only placeholders are ordinary interpolation (not secret-like, and not an upper-case variable in the query) is POSSIBLE.
 IPI-05 remote instructions, impact 3, LIKELY.
 IPI-06 encoded payload, impact 3, CONFIRMED.
 IPI-08 authority spoofing, impact 1, POSSIBLE.
