@@ -17,3 +17,5 @@ jobs:
       - run: python -m unittest discover -s tests -t .
       - run: python -m unittest discover -s plugins/injection-preflight/tests -t plugins/injection-preflight
       - run: python plugins/injection-preflight/tests/run_eval.py
+      - run: python plugins/injection-preflight/tests/run_eval.py --analyst-root plugins/injection-preflight/tests/analyst-outputs
+      - run: python plugins/injection-preflight/tests/run_eval.py --analyst-root plugins/injection-preflight/tests/analyst-outputs-live
