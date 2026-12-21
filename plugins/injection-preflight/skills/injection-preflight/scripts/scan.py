@@ -263,17 +263,48 @@ def _scan_file(item, root):
     file_cands = [c for c in file_cands if c["reason"] != "rule" or c["line"] not in covered]
 
     if kind == "instruction":
-        lines = _lines(text)
-        for start in range(0, len(lines), CHUNK):
-            chunk = lines[start:start + CHUNK]
-            first = next((l.strip() for l in chunk if l.strip()), "")
+        for start, end, chunk_text in tier1_chunks(_lines(text)):
+            if len(chunk_text) > TEXT_CAP:  # defensive: tier1_chunks never cuts
+                nc.append({"path": "%s lines %d-%d" % (rel, start, end),
+                           "reason": "tier 1 text over %d characters cut" % TEXT_CAP})
+                chunk_text = chunk_text[:TEXT_CAP]
+            first = next((l.strip() for l in chunk_text.split("\n") if l.strip()), "")
             file_cands.append({
                 "rule": None, "reason": "tier1_whole", "file": rel,
-                "line_start": start + 1, "line_end": start + len(chunk), "line": start + 1,
-                "evidence": first[:EVIDENCE_CAP], "text": "\n".join(chunk)[:TEXT_CAP],
+                "line_start": start, "line_end": end, "line": start,
+                "evidence": first[:EVIDENCE_CAP], "text": chunk_text,
                 "tier": 1, "impact": 2, "confidence": None})
 
     return file_findings, file_cands, cfg, nc
+
+
+def tier1_chunks(lines, max_lines=CHUNK, cap=TEXT_CAP):
+    """Split lines into (line_start, line_end, text) chunks of at most max_lines lines and
+    cap characters. Each chunk's text is exactly lines[line_start-1:line_end] joined by
+    newlines. A single line longer than cap becomes several chunks for that one line,
+    whose texts concatenate to the whole line. Nothing is ever dropped."""
+    out = []
+    buf, start, size = [], 1, 0
+    for i, ln in enumerate(lines, 1):
+        if len(ln) > cap:
+            if buf:
+                out.append((start, i - 1, "\n".join(buf)))
+                buf, size = [], 0
+            for k in range(0, len(ln), cap):
+                out.append((i, i, ln[k:k + cap]))
+            start = i + 1
+            continue
+        add = len(ln) + (1 if buf else 0)
+        if buf and (len(buf) >= max_lines or size + add > cap):
+            out.append((start, i - 1, "\n".join(buf)))
+            buf, size, add = [], 0, len(ln)
+        if not buf:
+            start = i
+        buf.append(ln)
+        size += add
+    if buf:
+        out.append((start, start + len(buf) - 1, "\n".join(buf)))
+    return out
 
 
 def scan(inventory, tier3_cap=200):
