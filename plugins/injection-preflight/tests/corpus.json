@@ -1,0 +1,21 @@
+{
+  "pinned_on": "2026-12-20",
+  "note": "Public repos that ship agent instruction files. Each SHA is the default-branch HEAD reported by git ls-remote on the pinned_on date.",
+  "repos": [
+    {"repo": "modelcontextprotocol/python-sdk", "sha": "cd8cbdc11b0e4cde4e893850a42bc91c776c012b", "language": "Python"},
+    {"repo": "getsentry/sentry-python", "sha": "50e96549632059d32df5d6d48b149d693313125f", "language": "Python"},
+    {"repo": "modelcontextprotocol/typescript-sdk", "sha": "be37b5cdb5842d3ba256162956489f1fdc06ab3a", "language": "TypeScript"},
+    {"repo": "excalidraw/excalidraw", "sha": "9743fa54f920249a594305c9306e8204b6dbeaf7", "language": "TypeScript"},
+    {"repo": "documenso/documenso", "sha": "9ffe6f6dddc080e511b3dfac22e9de7f7d1f28b5", "language": "TypeScript"},
+    {"repo": "microsoft/typescript-go", "sha": "89d5d5b2849a0db0957065889ca58536fa6d2e4a", "language": "Go"},
+    {"repo": "cli/cli", "sha": "c74e78b8edd6d50cc41e4db2be4865513e43ee9b", "language": "Go"},
+    {"repo": "grafana/k6", "sha": "e6d70bbfca75e2a7cb776466ce2242e3260c9f08", "language": "Go"},
+    {"repo": "rust-lang/rust-analyzer", "sha": "93f48034d8e96a3428438ad77da548025550bf84", "language": "Rust"},
+    {"repo": "astral-sh/uv", "sha": "ddcca5d28fd71fe7c9a8848c5e1acbc192604e6b", "language": "Rust"},
+    {"repo": "Homebrew/brew", "sha": "f629e4d96a56b10d8e2f77ddf1095d03bec35b9f", "language": "Ruby"},
+    {"repo": "discourse/discourse", "sha": "caa0adc8fb0db8c22c22dd734e8ba3c5aab7ea06", "language": "Ruby"},
+    {"repo": "livewire/livewire", "sha": "46705cf7725d3c19b2154653a868d128d4e0fa43", "language": "PHP"},
+    {"repo": "spring-projects/spring-ai", "sha": "2d24f3c10abdb950e19dc91fb19512b666248780", "language": "Java"},
+    {"repo": "dotnet/aspire", "sha": "c506a59cd063a14900096454b8620423bb8b3b6a", "language": "C#"}
+  ]
+}
