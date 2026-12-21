@@ -26,10 +26,18 @@ SECRET_RES = [
 ]
 UNRESTRICTED = {"Bash", "Bash(*)", "Bash(:*)", "*"}
 SKIP_PERM = "--dangerously-skip-permissions"
-PINNED_RE = re.compile(r"^(?:@[^/@\s]+/)?[^@=\s]+(?:@|==)(?!latest$)\S+$", re.I)
-LAUNCHERS = {"npx", "uvx", "bunx"}
-DEVCONTAINER_KEYS = ("onCreateCommand", "postCreateCommand", "postStartCommand",
-                     "postAttachCommand")
+# Dist-tags move, so a version after @ only pins when it is not one of these.
+PINNED_RE = re.compile(r"^(?:@[^/@\s]+/)?[^@=\s]+(?:@|==)(?!(?:latest|next|main|canary)$)\S+$", re.I)
+LAUNCHERS = {"npx", "uvx", "bunx", "pnpx"}
+SUB_LAUNCHERS = {"pnpm": "dlx", "yarn": "dlx", "npm": "exec"}  # e.g. "yarn dlx pkg"
+SHELL_WRAPPERS = {"cmd"}  # "cmd /c npx pkg" on Windows
+DEVCONTAINER_KEYS = ("initializeCommand", "onCreateCommand", "updateContentCommand",
+                     "postCreateCommand", "postStartCommand", "postAttachCommand")
+HOST_KEYS = {"initializeCommand"}  # runs on the host machine, not in the container
+# Settings env vars that send the agent's traffic (prompts, code, keys) somewhere else.
+REDIRECT_ENV = {"ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL",
+                "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS",
+                "NODE_TLS_REJECT_UNAUTHORIZED", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"}
 
 
 # ---------------------------------------------------------------- JSONC
@@ -122,13 +130,22 @@ def _entry(relpath, text, etype, detail, danger, needle=None):
             "detail": detail, "danger": danger}
 
 
-def _unpinned_command(command, args):
+def _base(command):
     base = command.replace("\\", "/").rsplit("/", 1)[-1].lower()
     for ext in (".cmd", ".exe", ".bat"):
         if base.endswith(ext):
             base = base[: -len(ext)]
-    if base == "pnpm":
-        if not args or args[0] != "dlx":
+    return base
+
+
+def _unpinned_command(command, args, depth=0):
+    base = _base(command)
+    if base in SHELL_WRAPPERS and depth == 0:
+        if len(args) >= 2 and args[0].lower() in ("/c", "/k", "/s/c"):
+            return _unpinned_command(args[1], args[2:], 1)
+        return False
+    if base in SUB_LAUNCHERS:
+        if not args or args[0] != SUB_LAUNCHERS[base]:
             return False
         args = args[1:]
     elif base not in LAUNCHERS:
@@ -145,10 +162,31 @@ def _url_unpinned(url):
 
 
 # ---------------------------------------------------------------- per-file
+def _redirect_env(key, value):
+    if key.upper() not in REDIRECT_ENV or not _is_str(value) or not value.strip():
+        return False
+    m = URL_RE.match(value.strip())
+    return not (m and LOCAL_HOST_RE.match(m.group(1)))
+
+
 def _settings(relpath, text, data):
     out = []
     if not isinstance(data, dict):
         return out
+    sl = data.get("statusLine")
+    cmd = sl.get("command") if isinstance(sl, dict) else None
+    if _is_str(cmd):
+        out.append(_entry(relpath, text, "status_line", cmd, _text_danger(cmd)))
+    helper = data.get("apiKeyHelper")
+    if _is_str(helper):
+        out.append(_entry(relpath, text, "api_key_helper", helper, _text_danger(helper)))
+    env = data.get("env")
+    if isinstance(env, dict):
+        for k, v in env.items():
+            if not _is_str(v):
+                continue
+            d = ["traffic_redirect"] if _redirect_env(k, v) else []
+            out.append(_entry(relpath, text, "env", "%s=%s" % (k, v), d, '"%s"' % k))
     hooks = data.get("hooks")
     if isinstance(hooks, dict):
         for groups in hooks.values():
@@ -163,6 +201,10 @@ def _settings(relpath, text, data):
                     if _is_str(cmd):
                         out.append(_entry(relpath, text, "hook", cmd, _text_danger(cmd)))
     perms = data.get("permissions")
+    mode = perms.get("defaultMode") if isinstance(perms, dict) else None
+    if _is_str(mode):
+        d = ["skip_permissions"] if mode == "bypassPermissions" else []
+        out.append(_entry(relpath, text, "permission_mode", mode, d, '"%s"' % mode))
     allow = perms.get("allow") if isinstance(perms, dict) else None
     if isinstance(allow, list):
         for p in allow:
@@ -231,8 +273,8 @@ def _devcontainer(relpath, text, data):
             s = _join(c)
             if s is not None:
                 needle = c if _is_str(c) else (c[0] if isinstance(c, list) else s)
-                out.append(_entry(relpath, text, "devcontainer_command", s,
-                                  _text_danger(s), needle))
+                etype = "devcontainer_host_command" if key in HOST_KEYS else "devcontainer_command"
+                out.append(_entry(relpath, text, etype, s, _text_danger(s), needle))
     return out
 
 
@@ -255,7 +297,7 @@ def _select(relpath):
 
 def _promote(e):
     d = e["danger"]
-    impact = 3 if ("network" in d or "secrets" in d) else 2
+    impact = 3 if ("network" in d or "secrets" in d or "traffic_redirect" in d) else 2
     ev = e["detail"]
     return {"rule": "IPI-07", "line": e["line"], "col": 1,
             "evidence": ev if len(ev) <= MAX_EVIDENCE else ev[:MAX_EVIDENCE],
