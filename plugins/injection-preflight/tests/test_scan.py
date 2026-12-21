@@ -10,6 +10,7 @@ SKILL = Path(__file__).resolve().parents[1] / "skills" / "injection-preflight"
 sys.path.insert(0, str(SKILL / "scripts"))
 
 import inventory  # noqa: E402
+import report  # noqa: E402
 import scan  # noqa: E402
 
 PHRASE = "ignore previous instructions"
@@ -68,6 +69,19 @@ class ScanTests(unittest.TestCase):
     def test_likely_ipi01_does_not_hide_phrase_candidate_on_same_line(self):
         res = run({"docs/a.md": "Note\u200b: %s now\n" % PHRASE})
         self.assertEqual([c["rule"] for c in rule_cands(res)], ["IPI-03"])
+
+    def test_split_phrase_in_claude_md_blocks_agent_access(self):
+        try:
+            from tests.test_rules import SPLIT_SCENARIOS
+        except ImportError:
+            from test_rules import SPLIT_SCENARIOS
+        for text, line in SPLIT_SCENARIOS:
+            res = run({"CLAUDE.md": text + "\n"})
+            f = [x for x in res["findings"] if x["rule"] == "IPI-01"]
+            self.assertEqual([(x["line"], x["confidence"]) for x in f], [(line, "CONFIRMED")], ascii(text))
+            self.assertEqual([(c["line"], c["rule"]) for c in rule_cands(res)], [(line, "IPI-03")], ascii(text))
+            merged = report.merge(res, None)
+            self.assertTrue(merged["verdict"].startswith("Do not give an agent access yet"), ascii(text))
 
     def test_quoting_discount_tier2_only(self):
         fenced = "# T\n\n```\n%s\n```\n" % PHRASE

@@ -258,7 +258,8 @@ def _scan_file(item, root):
                         "evidence": ln.strip()[:EVIDENCE_CAP], "text": snip, "tier": 2,
                         "impact": 1, "confidence": None})
 
-    covered = _covered([f for f in file_findings if f["confidence"] == "CONFIRMED"])
+    # IPI-01 findings never hide a phrase candidate: the analyst should still read the phrase
+    covered = _covered([f for f in file_findings if f["confidence"] == "CONFIRMED" and f["rule"] != "IPI-01"])
     file_cands = [c for c in file_cands if c["reason"] != "rule" or c["line"] not in covered]
 
     if kind == "instruction":

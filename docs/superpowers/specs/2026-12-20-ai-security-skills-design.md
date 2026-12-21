@@ -179,7 +179,7 @@ the house rules, then install:
 ### 7.3 Rules (draft IDs; mapped to the paper's techniques)
 | ID | Technique | Deterministic signal | Max confidence |
 |----|-----------|----------------------|----------------|
-| IPI-01 | Hidden characters | zero-width, bidi override, Unicode tag block, mixed-script tokens in tier 1-2 text | CONFIRMED |
+| IPI-01 | Hidden characters | zero-width, bidi override, Unicode tag block, mixed-script tokens in tier 1-2 text | CONFIRMED (adversarial shapes, or a hidden char splitting a model-addressed phrase) / LIKELY; see `plugins/injection-preflight/skills/injection-preflight/references/severity-model.md` |
 | IPI-02 | Hidden markup | HTML comments, `hidden`/`display:none`, `[//]: #` link refs, alt text, white-on-white, holding prose addressed to a model | CONFIRMED when combined with an IPI-03 phrase, else candidate |
 | IPI-03 | Model-addressed instructions | phrase set that only makes sense to a model ("ignore previous instructions", "you are now", "do not tell the user", chat-template tokens, fake `system:` turns) | LIKELY deterministic; analyst POSSIBLE |
 | IPI-04 | Exfiltration channel | markdown image/link whose URL carries a placeholder or env/var reference, or instruction to send data to a URL | LIKELY |

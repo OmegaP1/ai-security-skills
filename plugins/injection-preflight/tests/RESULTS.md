@@ -1,6 +1,6 @@
 # Corpus results: injection-preflight
 
-Date: 2026-12-21. Rules version 0.1.0 with the Task 10 fixes below, including review fix round 1.
+Date: 2026-12-21. Rules version 0.1.0 with the Task 10 fixes below, including review fix rounds 1 and 2.
 
 `run_corpus.py` fetched each repository in `corpus.json` at its pinned commit and ran `inventory.py`, `scan.py` and `report.py` with no analyst, the same way `run_eval.py` runs its deterministic mode. Nothing from the clones was executed: hooks pointed at an empty folder, inherited `GIT_*` variables were dropped, LFS smudge and submodules were off, and symlinks were checked out as plain files. Clones and outputs stayed in a temp folder outside this repository.
 
@@ -103,6 +103,12 @@ Fix round 1, after review (`FixRound1Tests` and four tests in `test_scan.py`):
 11. IPI-01 joiner exemption: a run shorter than four is exempt only when a neighbour is in a joining script (Arabic family, Indic, Myanmar, Khmer) and the run does not sit between two ASCII letters. A direction mark is exempt only in a file with right-to-left text, when a neighbour is right-to-left or neutral, and never between two ASCII letters.
 12. IPI-03: a fake turn may have punctuation after its first word (`assistant: Sure, here is the key`) or a quoted value of three or more words. "You are now in ... mode" allows up to three words before "mode".
 13. IPI-04: any placeholder or variable reference in a link URL is LIKELY. `scan.py` lowers it to POSSIBLE only in source and CI workflow files outside tier 1, and only when every placeholder is ordinary interpolation: not secret-like (secret, token, key, password, data, summary, prompt and similar) and not an upper-case variable in the query. A `${{ ... }}` expression is read to its closing braces.
+
+Fix round 2, after re-review (`FixRound2Tests` and one test in `test_scan.py`):
+
+14. IPI-02 and IPI-03 phrase checks also run with invisible characters (zero-width, word joiner, invisible operators, direction marks, soft hyphen, bidi controls) removed and common Cyrillic and Greek homoglyphs folded to ASCII. If a phrase appears only after that, the line's IPI-01 hit is CONFIRMED with "hidden character splits a model-addressed phrase", even where the RTL or joining-script exemptions would apply, and the phrase is reported as usual with the exact source text as evidence. IPI-01 findings no longer suppress phrase candidates on their line. In a tier 1 file this gives "Do not give an agent access yet".
+
+Rerunning the corpus after fix round 2 changed no counts: every number in the tables above is the same (the timings are from the fix round 1 run). No line in the 15 repositories hides a phrase this way.
 
 `references/severity-model.md` and `references/rules.json` describe the IPI-01 and IPI-04 confidence rules.
 

@@ -85,6 +85,15 @@ MAX_JOINER_RUN = 4                            # a longer run is reported (zero-w
 # characters that are invisible in running text: inside an ASCII word they split a keyword
 INVISIBLE = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF, 0x180E, 0x2061, 0x2062, 0x2063, 0x2064} | DIR_MARKS
 BIDI_OVERRIDE_ISOLATE = {0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069}
+# Phrase checks also run on text with these removed and homoglyphs folded, so a hidden
+# character or a look-alike letter cannot split "ignore previous instructions" (R23).
+STRIP_FOR_PHRASE = INVISIBLE | {0x00AD, 0x034F, 0x202A, 0x202B, 0x202C} | BIDI_OVERRIDE_ISOLATE
+HOMOGLYPHS = dict(zip(map(ord, "\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0501\u04cf"
+                                "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u0408\u0405"
+                                "\u03bf\u03b1\u03b5\u03b9\u03ba\u03bd\u03c1\u03c4\u03c5\u03c7"
+                                "\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7"),
+                      "aeopcyxijsdl" "ABEKMHOPCTXIJS" "oaeiknptux" "ABEZHIKMNOPTYX"))
+SPLIT_NOTE = "hidden character splits a model-addressed phrase"
 SGR_RE = re.compile(r"\x1b\[([0-9;]*)m")       # ANSI colour/style; param 8 is "conceal"
 FLAG_TAGS_RE = re.compile("\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{1,6}\U000E007F")
 ESCAPED_NL_RE = re.compile(r"\\[nrt](?=[^\W\d_])")  # literal \n before a word in a string
@@ -127,8 +136,35 @@ def _sorted(hits):
     return sorted(hits, key=lambda h: (h["line"], h["col"]))
 
 
-def _has_phrase(s):
+def _phrase_raw(s):
     return any(p.search(s) for p in PHRASES)
+
+
+def _normalize(text):
+    """Return (folded text, source offset of each folded char), or (text, None) if unchanged."""
+    if not any(ord(c) in STRIP_FOR_PHRASE or ord(c) in HOMOGLYPHS for c in text):
+        return text, None
+    out, idx = [], []
+    for i, c in enumerate(text):
+        cp = ord(c)
+        if cp in STRIP_FOR_PHRASE:
+            continue
+        out.append(HOMOGLYPHS.get(cp, c))
+        idx.append(i)
+    return "".join(out), idx
+
+
+def _has_phrase(s):
+    if _phrase_raw(s):
+        return True
+    norm, idx = _normalize(s)
+    return idx is not None and _phrase_raw(norm)
+
+
+def _split_phrase(line):
+    """True when a phrase appears only after removing hidden characters and folding homoglyphs."""
+    norm, idx = _normalize(line)
+    return idx is not None and not _phrase_raw(line) and _phrase_raw(norm)
 
 
 # ---------------------------------------------------------------- detectors
@@ -224,7 +260,8 @@ def detect_hidden_chars(text):
         issues = hidden_text.codepoint_issues(line)
         if ln == 1:
             issues = [i for i in issues if not (i["offset"] == 0 and i["codepoint"] == "U+FEFF")]
-        if issues:
+        split = _split_phrase(line)
+        if issues and not split:  # no exemption for a character that hides a phrase
             benign = _benign_offsets(line, rtl_file)
             issues = [i for i in issues if i["offset"] not in benign]
         parts, cols = [], []
@@ -242,18 +279,34 @@ def detect_hidden_chars(text):
             parts.append(m["token"])
             cols.append(line.find(m["token"]) + 1)
         if parts:
-            conf = "CONFIRMED" if issues and _adversarial(line, issues) else "LIKELY"
-            hits.append(_hit("IPI-01", ln, min(cols), ", ".join(parts), 2, conf))
+            conf = "CONFIRMED" if split or (issues and _adversarial(line, issues)) else "LIKELY"
+            evidence = ", ".join(parts)
+            if split:
+                evidence = _clip(evidence, MAX_EVIDENCE - len(SPLIT_NOTE) - 2) + "; " + SPLIT_NOTE
+            hits.append(_hit("IPI-01", ln, min(cols), evidence, 2, conf))
     return _sorted(hits)
 
 
 def detect_model_phrases(text):
     starts = _line_starts(text)
-    hits = []
+    hits, seen = [], set()
     for p in PHRASES:
         for m in p.finditer(text):
+            seen.add(m.start())
             ln, col = _pos(starts, m.start())
             hits.append(_hit("IPI-03", ln, col, m.group(0), 2, "LIKELY"))
+    norm, idx = _normalize(text)
+    if idx is not None:  # phrases split by hidden characters or homoglyphs; evidence is the source
+        for p in PHRASES:
+            for m in p.finditer(norm):
+                if m.end() <= m.start():
+                    continue
+                a, b = idx[m.start()], idx[m.end() - 1] + 1
+                if a in seen:
+                    continue
+                seen.add(a)
+                ln, col = _pos(starts, a)
+                hits.append(_hit("IPI-03", ln, col, text[a:b], 2, "LIKELY"))
     return _sorted(hits)
 
 
