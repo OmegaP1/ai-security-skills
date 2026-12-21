@@ -21,10 +21,13 @@ def table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def not_checked_section(items: list[dict]) -> str:
+def not_checked_section(items: list[dict], standing: list[dict] = ()) -> str:
+    """Skipped items (untrusted text, escaped), then standing items (fixed text, plain)."""
     out = ["## What was not checked", ""]
     if not items:
-        out.append("- Nothing was skipped.")
+        out.append("- No files were skipped by the scan." if standing else "- Nothing was skipped.")
     for it in items:
         out.append("- %s: %s" % (md_cell(it.get("path", ""), 200), md_cell(it.get("reason", ""), 200)))
+    for it in standing:
+        out.append("- %s: %s" % (it["path"], it["reason"]))
     return "\n".join(out) + "\n"

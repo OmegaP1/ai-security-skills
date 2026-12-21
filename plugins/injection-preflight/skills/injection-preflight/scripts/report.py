@@ -37,6 +37,10 @@ def _band(tier, impact):
     return scoring.band(scoring.EXPOSURE[tier], impact)
 
 
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
 def _from_candidate(c, **extra):
     d = {"id": c["id"], "candidate_id": c["id"], "rule": c.get("rule"), "file": c["file"],
          "line": c.get("line"), "evidence": c.get("evidence", ""), "tier": c["tier"],
@@ -68,6 +72,7 @@ def merge(scan, verdicts, extra_not_checked=None):
                           "reason": reason if isinstance(reason, str) else ""}
 
     findings, harmless = [], []
+    unreviewed = 0
     for f in scan.get("findings", []):
         g = dict(f)
         g["band"] = _band(f["tier"], f["impact"])
@@ -76,6 +81,7 @@ def merge(scan, verdicts, extra_not_checked=None):
     for c in scan.get("candidates", []):
         v = by_id.get(c["id"])
         if v is None:
+            unreviewed += 1
             if c.get("rule"):
                 findings.append(_from_candidate(
                     c, confidence=c.get("confidence") or "POSSIBLE", reviewed=False,
@@ -97,14 +103,20 @@ def merge(scan, verdicts, extra_not_checked=None):
                                  f["file"], f.get("line") or 0))
     serious = [f for f in findings if f["confidence"] == "CONFIRMED" and f["band"] in ("HIGH", "CRITICAL")]
     if serious:
-        verdict = "Do not give an agent access yet: %d CONFIRMED findings at HIGH or above." % len(serious)
-    elif findings:
-        verdict = "Review before giving an agent access: %d findings." % len(findings)
+        verdict = "Do not give an agent access yet: %s at HIGH or above." % plural(len(serious), "CONFIRMED finding")
+    elif findings or unreviewed:
+        verdict = "Review before giving an agent access: %s" % plural(len(findings), "finding")
+        if unreviewed:
+            verdict += "; %s not reviewed by the analyst." % (
+                "1 candidate was" if unreviewed == 1 else "%d candidates were" % unreviewed)
+        else:
+            verdict += "."
     else:
         verdict = "No injection found in what was checked."
     inv = scan.get("inventory", {})
     return {"findings": findings, "harmless": harmless, "agent_config": scan.get("agent_config", []),
             "not_checked": not_checked, "verdict": verdict, "analyst_ran": verdicts is not None,
+            "unreviewed": unreviewed, "candidates": len(scan.get("candidates", [])),
             "notes": notes, "inventory": inv, "rules_run": scan.get("rules_run", []),
             "repo": Path(str(inv.get("root", "")).replace("\\", "/")).name}
 
@@ -121,7 +133,9 @@ def render(merged, scanned_at):
            "- scanned at: %s" % scanned_at,
            "- working copy: %s" % wc,
            "- gitignore applied: %s" % ("yes" if inv.get("gitignore_applied") else "no"),
-           "- analyst ran: %s" % ("yes" if merged["analyst_ran"] else "no"), ""]
+           "- analyst ran: %s" % ("yes" if merged["analyst_ran"] else "no"),
+           "- candidates not reviewed by the analyst: %d of %d" % (merged.get("unreviewed", 0),
+                                                                   merged.get("candidates", 0)), ""]
     if merged.get("notes"):
         out += ["Notes:"] + ["- %s" % _copy(n) for n in merged["notes"]] + [""]
 
@@ -151,12 +165,11 @@ def render(merged, scanned_at):
         out.append("")
     out += ["</details>", "", "## What was checked", ""]
     ft = inv.get("files_by_tier", {})
-    out += ["- Tier 1 (instruction surfaces): %s files" % ft.get("1", 0),
-            "- Tier 2 (working content): %s" % ft.get("2", 0),
-            "- Tier 3 (pulled-in content): %s" % ft.get("3", 0),
+    out += ["- Tier 1 (instruction surfaces): %s" % plural(int(ft.get("1", 0)), "file"),
+            "- Tier 2 (working content): %s" % plural(int(ft.get("2", 0)), "file"),
+            "- Tier 3 (pulled-in content): %s" % plural(int(ft.get("3", 0)), "file"),
             "- Rules run: %s" % (", ".join(merged["rules_run"]) or "none"), ""]
-    out.append(report_common.not_checked_section(merged["not_checked"]).rstrip("\n"))
-    out.append("\n".join("- %s: %s" % (i["path"], i["reason"]) for i in STANDING) + "\n")
+    out.append(report_common.not_checked_section(merged["not_checked"], STANDING))
     return "\n".join(out)
 
 

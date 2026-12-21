@@ -38,6 +38,10 @@ class SharedTest(unittest.TestCase):
     def test_table_and_not_checked(self):
         self.assertIn("| a | b |", table(["a", "b"], [["1", "2"]]))
         self.assertIn("Nothing was skipped.", not_checked_section([]))
+        std = not_checked_section([], [{"path": "git history", "reason": "not scanned"}])
+        self.assertNotIn("Nothing was skipped", std)
+        self.assertIn("- No files were skipped by the scan.", std)
+        self.assertIn("- git history: not scanned", std)
         out = not_checked_section([{"path": "x.bin", "reason": "binary"}])
         self.assertIn("## What was not checked", out)
         self.assertIn("- `x.bin`: `binary`", out)

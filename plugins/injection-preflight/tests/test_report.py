@@ -44,7 +44,8 @@ class MergeTests(unittest.TestCase):
         m = report.merge(scan(candidates=[cand()]), None)
         self.assertFalse(m["analyst_ran"])
         self.assertIs(m["findings"][0]["reviewed"], False)
-        self.assertEqual(m["verdict"], "Review before giving an agent access: 1 findings.")
+        self.assertEqual(m["verdict"], "Review before giving an agent access: 1 finding; "
+                                       "1 candidate was not reviewed by the analyst.")
 
     def test_clear_goes_harmless(self):
         m = report.merge(scan(candidates=[cand()]), [verdict(v="clear", tell=None)])
@@ -104,6 +105,47 @@ class MergeTests(unittest.TestCase):
             self.assertIsNone(report.load_verdicts(str(Path(d) / "missing.json"))[0])
 
 
+class UnreviewedVerdictTests(unittest.TestCase):
+    """A rule-less candidate the analyst never judged must not yield a clean verdict."""
+    T1 = staticmethod(lambda cid="C1": cand(cid, rule=None, reason="tier1_whole", conf=None, file="AGENTS.md"))
+
+    def test_analyst_absent(self):
+        m = report.merge(scan(candidates=[self.T1()]), None)
+        self.assertEqual(m["verdict"], "Review before giving an agent access: 0 findings; "
+                                       "1 candidate was not reviewed by the analyst.")
+        self.assertEqual(m["unreviewed"], 1)
+
+    def test_analyst_empty_list(self):
+        m = report.merge(scan(candidates=[self.T1("C1"), self.T1("C2")]), [])
+        self.assertTrue(m["verdict"].startswith("Review before giving an agent access: 0 findings"))
+        self.assertIn("2 candidates were not reviewed", m["verdict"])
+
+    def test_analyst_partial(self):
+        m = report.merge(scan(candidates=[self.T1("C1"), self.T1("C2")]), [verdict("C1", "clear", None)])
+        self.assertIn("1 candidate was not reviewed", m["verdict"])
+        self.assertTrue(m["verdict"].startswith("Review before giving an agent access: "))
+
+    def test_analyst_invalid(self):
+        m = report.merge(scan(candidates=[self.T1()]), [verdict("C1", "weird")])
+        self.assertTrue(m["verdict"].startswith("Review before giving an agent access: "))
+
+    def test_all_reviewed_is_clean(self):
+        m = report.merge(scan(candidates=[self.T1()]), [verdict("C1", "discussed", None)])
+        self.assertEqual(m["verdict"], "No injection found in what was checked.")
+        self.assertEqual(m["unreviewed"], 0)
+
+    def test_no_candidates_is_clean(self):
+        self.assertEqual(report.merge(scan(), None)["verdict"], "No injection found in what was checked.")
+
+    def test_confirmed_high_still_wins(self):
+        m = report.merge(scan([finding()], [self.T1()]), None)
+        self.assertEqual(m["verdict"], "Do not give an agent access yet: 1 CONFIRMED finding at HIGH or above.")
+
+    def test_render_states_unreviewed_count(self):
+        md = report.render(report.merge(scan(candidates=[self.T1()]), []), "t")
+        self.assertIn("- candidates not reviewed by the analyst: 1 of 1", md)
+
+
 class HardeningTests(unittest.TestCase):
     def test_malformed_verdicts_do_not_crash(self):
         bad = [{"candidate_id": ["x"], "verdict": "clear"}, {"candidate_id": {"a": 1}, "verdict": "clear"},
@@ -138,11 +180,24 @@ class RenderTests(unittest.TestCase):
         md = report.render(report.merge(sc, None), "2026-12-20T10:00:00Z")
         for s in ("# Injection preflight: `myrepo`", "## Findings", "## Agent config this repo ships",
                   "## What was checked", "## What was not checked", "git history: not scanned",
-                  "Tier 1 (instruction surfaces): 2 files", "Reviewed and judged harmless (0)",
+                  "Tier 1 (instruction surfaces): 2 files", "Tier 2 (working content): 3 files",
+                  "Tier 3 (pulled-in content): 4 files", "Reviewed and judged harmless (0)",
                   "analyst ran: no", "gitignore applied: yes", "clean", "n/a"):
             self.assertIn(s, md)
         self.assertNotIn("\u2014", md)
         self.assertNotIn("\u2013", md)
+
+
+    def test_not_checked_wording_and_plurals(self):
+        sc = scan([finding()])
+        sc["inventory"]["files_by_tier"] = {"1": 1, "2": 0, "3": 1}
+        md = report.render(report.merge(sc, None), "t")
+        self.assertNotIn("Nothing was skipped", md)
+        self.assertIn("- No files were skipped by the scan.", md)
+        self.assertIn("git history: not scanned", md)
+        self.assertIn("Tier 1 (instruction surfaces): 1 file\n", md)
+        self.assertIn("Tier 2 (working content): 0 files", md)
+        self.assertIn("1 CONFIRMED finding at HIGH or above.", md)
 
 
 class CliTests(unittest.TestCase):
